@@ -83,13 +83,13 @@ struct gpu_offload_data {
 
   /*! Arrays used to receive positions of first/last particle in cells in the particle arrays above
    * from device to host. cell_i_j_start_end.x is ci_start, y is ci_end, z is cj_start, w is cj_end
-   * GPU gpu_launch_configuration is metadata for controlling which particles
+   * GPU gpu_launch_control is metadata for controlling which particles
    * interact with which and currently where to write
    * results to*/
   /*TODO: We can probably get away with sending
-   * this to GPU all at once, as in send in one go from gpu_launch_configuration (host)
-   *  to d_gpu_launch_configuration (device)*/
-  struct gpu_md {
+   * this to GPU all at once, as in send in one go from gpu_launch_control (host)
+   *  to d_gpu_launch_control (device)*/
+  struct gpu_launch_control {
     /*This contains the indices of where GPU threads should
      * read from in the compact particle buffer (with no
      * duplicate data)*/
@@ -103,7 +103,7 @@ struct gpu_offload_data {
     int2 *block_leaf_id;
     /*Device copy*/
     int2 *d_block_leaf_id;
-  } gpu_md;
+  } gpu_launch_control;
 
 #endif /* WITH_CUDA */
 };

@@ -99,12 +99,12 @@ void gpu_data_buffers_init(struct gpu_offload_data *buf,
   const size_t size_of_cell_start_end = sizeof(int4) * params->pack_size;
 
   /*Allocate memory for cell start and end data on host*/
-  cu_error = cudaMallocHost((void **)&buf->gpu_md.cell_i_j_start_end,
+  cu_error = cudaMallocHost((void **)&buf->gpu_launch_control.cell_i_j_start_end,
                             size_of_cell_start_end);
   swift_assert(cu_error == cudaSuccess);
 
   /*Allocate memory for cell start and end data on device*/
-  cu_error = cudaMalloc((void **)&buf->gpu_md.d_cell_i_j_start_end,
+  cu_error = cudaMalloc((void **)&buf->gpu_launch_control.d_cell_i_j_start_end,
                             size_of_cell_start_end);
   swift_assert(cu_error == cudaSuccess);
 
@@ -115,12 +115,12 @@ void gpu_data_buffers_init(struct gpu_offload_data *buf,
 
   /*Allocate memory for array containing
    * leaf_computation_id for each cuda block*/
-  cu_error = cudaMallocHost((void **)&buf->gpu_md.block_leaf_id,
+  cu_error = cudaMallocHost((void **)&buf->gpu_launch_control.block_leaf_id,
                             n_blocks * sizeof(int2));
   swift_assert(cu_error == cudaSuccess);
 
   /*Repeat for device copy*/
-  cu_error = cudaMalloc((void **)&buf->gpu_md.d_block_leaf_id,
+  cu_error = cudaMalloc((void **)&buf->gpu_launch_control.d_block_leaf_id,
                             n_blocks * sizeof(int2));
   swift_assert(cu_error == cudaSuccess);
 

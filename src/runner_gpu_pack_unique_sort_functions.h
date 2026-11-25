@@ -177,7 +177,7 @@ __attribute__((always_inline)) INLINE static void gpu_pack_particles_in_unique_l
   /* Grab some handles. */
   /* packing data and metadata */
   struct gpu_pack_metadata *md = &buf->md;
-  struct gpu_md *gpu_md = &buf->gpu_md;
+  struct gpu_launch_control *gpu_lc = &buf->gpu_launch_control;
   const int cii_count = cii->hydro.count;
   const int cjj_count = cjj->hydro.count;
 
@@ -217,10 +217,10 @@ __attribute__((always_inline)) INLINE static void gpu_pack_particles_in_unique_l
   /*Let the CUDA blocks know which parts of the data we send they need to work on*/
   for(int b = 0; b < n_blocks_current; b++){
 	  /*Which leaf computation will this block (n_blocks_packed + b) work on?*/
-	  gpu_md->block_leaf_id[n_blocks_packed + b].x = md->n_leaves_packed;
+	  gpu_lc->block_leaf_id[n_blocks_packed + b].x = md->n_leaves_packed;
 	  /*Save the id of the first block acting on this leaf comp.
 	   * Needed for indexing in kernel*/
-	  gpu_md->block_leaf_id[n_blocks_packed + b].y = n_blocks_packed;
+	  gpu_lc->block_leaf_id[n_blocks_packed + b].y = n_blocks_packed;
   }
 
   /*Check to see we've not somehow gone over the number of blocks we allocated*/
@@ -268,14 +268,14 @@ __attribute__((always_inline)) INLINE static void gpu_finalise_packing(
     struct gpu_offload_data *restrict buf) {
 
   const struct gpu_pack_metadata *md = &buf->md;
-  struct gpu_md *gpu_md = &buf->gpu_md;
+  struct gpu_launch_control *gpu_launch_control = &buf->gpu_launch_control;
   for(int i = 0; i < md->n_leaves_packed; i++){
       int index_i = md->leaf_cell_indices_in_unique_list[i].x;
       int index_j = md->leaf_cell_indices_in_unique_list[i].y;
-      gpu_md->cell_i_j_start_end[i].x = md->unique_start_end[index_i].x;
-      gpu_md->cell_i_j_start_end[i].y = md->unique_start_end[index_i].y;
-      gpu_md->cell_i_j_start_end[i].z = md->unique_start_end[index_j].x;
-      gpu_md->cell_i_j_start_end[i].w = md->unique_start_end[index_j].y;
+      gpu_launch_control->cell_i_j_start_end[i].x = md->unique_start_end[index_i].x;
+      gpu_launch_control->cell_i_j_start_end[i].y = md->unique_start_end[index_i].y;
+      gpu_launch_control->cell_i_j_start_end[i].z = md->unique_start_end[index_j].x;
+      gpu_launch_control->cell_i_j_start_end[i].w = md->unique_start_end[index_j].y;
   }
 }
 

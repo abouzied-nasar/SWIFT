@@ -233,7 +233,7 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
   space_dim.z = r->e->s->dim[2];
 
   /*Grab a pointer to GPU destined metadata*/
-  const struct gpu_md *gpu_md = &buf->gpu_md;
+  const struct gpu_launch_control *gpu_lc = &buf->gpu_launch_control;
 
   /* initialise to just some meaningless value to silence the compiler */
   cudaError_t cu_error = cudaErrorMemoryAllocation;
@@ -244,15 +244,15 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
    * TODO: Would be good to test if using stream 0, 1, 2 for dens, grad, forc
    * offloads improves performance */
   cu_error =
-      cudaMemcpyAsync(&buf->gpu_md.d_cell_i_j_start_end[0],
-          &buf->gpu_md.cell_i_j_start_end[0],
+      cudaMemcpyAsync(&gpu_lc->d_cell_i_j_start_end[0],
+          &gpu_lc->cell_i_j_start_end[0],
           leaves_packed * sizeof(int4),
           cudaMemcpyHostToDevice, stream[0]);
 
   /*Copy the metadata to GPU telling each cuda block what sections of the unique particle data to work on.*/
   cu_error =
-      cudaMemcpyAsync(&buf->gpu_md.d_block_leaf_id[0],
-          &buf->gpu_md.block_leaf_id[0],
+      cudaMemcpyAsync(&gpu_lc->d_block_leaf_id[0],
+          &gpu_lc->block_leaf_id[0],
           md->n_blocks_packed * sizeof(int2),
           cudaMemcpyHostToDevice, stream[0]);
 
@@ -298,8 +298,8 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
      *Issue instruction to launch GPU computations*/
     gpu_launch_density(buf->d_parts_send_d, buf->d_parts_recv_d, d_a, d_H,
         n_blocks,
-        gpu_md->d_cell_i_j_start_end,
-        gpu_md->d_block_leaf_id, space_dim, stream[0]);
+        gpu_lc->d_cell_i_j_start_end,
+        gpu_lc->d_block_leaf_id, space_dim, stream[0]);
 
     /*"The wheel is come full circle; I am here"
      *  Results are ready to copy back to CPU BUFFERS */
@@ -344,8 +344,8 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
        *Issue instruction to launch GPU computations*/
       gpu_launch_gradient(buf->d_parts_send_g, buf->d_parts_recv_g, d_a, d_H,
               n_blocks,
-              gpu_md->d_cell_i_j_start_end,
-              gpu_md->d_block_leaf_id, space_dim, stream[0]);
+              gpu_lc->d_cell_i_j_start_end,
+              gpu_lc->d_block_leaf_id, space_dim, stream[0]);
 
       /*"The wheel is come full circle; I am here"
        *  Results are ready to copy back to CPU BUFFERS */
@@ -392,8 +392,8 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
      *Issue instruction to launch GPU computations*/
     gpu_launch_force(buf->d_parts_send_f, buf->d_parts_recv_f, d_a, d_H,
         n_blocks,
-        gpu_md->d_cell_i_j_start_end,
-        gpu_md->d_block_leaf_id, space_dim, stream[0]);
+        gpu_lc->d_cell_i_j_start_end,
+        gpu_lc->d_block_leaf_id, space_dim, stream[0]);
 
     /*"The wheel is come full circle; I am here."
      * Copy results back to CPU BUFFERS */
