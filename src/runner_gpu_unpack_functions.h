@@ -68,7 +68,7 @@ __attribute__((always_inline)) INLINE static void runner_gpu_unpack(
    * We get on to enqueueing dependencies after this*/
   int unpack_index = 0;
 
-  for(int i = 0; i < md->n_unique; i++){
+  for(unsigned int i = 0; i < md->n_unique; i++){
     struct cell * c = md->unique_cells[i];
     const int count = c->hydro.count;
     while(cell_locktree(c)){
@@ -113,7 +113,6 @@ __attribute__((always_inline)) INLINE static void runner_gpu_unpack(
     atomic_dec(&s->waiting);
     pthread_cond_broadcast(&s->sleep_cond);
     pthread_mutex_unlock(&s->sleep_mutex);
-
     /* Mark the task as done. */
     md->task_list[tid]->skip = 1;
 

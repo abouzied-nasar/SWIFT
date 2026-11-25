@@ -77,7 +77,7 @@ struct gpu_pack_metadata {
   int2 *leaf_cell_indices_in_unique_list;
 
   /*number of unique cells we find*/
-  int n_unique;
+  unsigned int n_unique;
 
   /*! Number of leaf cells which require interactions found during recursive
    * search for a single task */
