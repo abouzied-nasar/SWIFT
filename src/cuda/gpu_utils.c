@@ -124,7 +124,7 @@ void gpu_init_thread(struct engine *e, const int cpuid) {
   else
 	  safe_free_mem =  free_mem * 90 / 100;
 
-  size_t free_mem_per_thread =  (safe_free_mem + e->nr_threads - 1)/e->nr_threads;
+  size_t free_mem_per_thread =  safe_free_mem / e->nr_threads;
   if (cpuid == 0 && engine_rank == 0) {
     message("   safe to use free mem:       %.3g GB",
               ((double)safe_free_mem) / (1024. * 1024. * 1024.));
@@ -145,7 +145,8 @@ void gpu_init_thread(struct engine *e, const int cpuid) {
 		  + mem_recv_d + mem_recv_g + mem_recv_f;
 
   /* Memory required per leaf computation launched */
-  double mem_req_leaf_computation = sizeof(int4) + 3 * sizeof(struct gpu_leaf_sort_metadata);
+  double mem_req_leaf_computation = 3 * sizeof(int4) + sizeof(struct gpu_leaf_sort_metadata)
+      + 2 * sizeof(struct gpu_sort_request) + 4 * sizeof(int);
 
   /* This is memory required for the sorting and to use CUDA's radix sorts
    * TODO: Will need updating with #ifdefs or something if memory required is different for HIP APIs*/
@@ -156,7 +157,7 @@ void gpu_init_thread(struct engine *e, const int cpuid) {
   /* Conservative density segmented sort temporary storage allowance */
   const double density_segmented_sort_temp_bytes_per_entry = 2 * density_segmented_sort_bytes_per_entry;
   /* Memory required per CUDA block launched including worst-case directional sort storage */
-  double mem_req_CUDA_block = sizeof(int*) + 2 * GPU_THREAD_BLOCK_SIZE * (3 * existing_sort_bytes_per_entry
+  double mem_req_CUDA_block = 3 * sizeof(int4) + 2 * GPU_THREAD_BLOCK_SIZE * (3 * existing_sort_bytes_per_entry
       + density_segmented_sort_bytes_per_entry + density_segmented_sort_temp_bytes_per_entry);
 
   /* Now we need to figure out how much memory to assign to what */
@@ -206,6 +207,14 @@ void gpu_init_thread(struct engine *e, const int cpuid) {
     gpu_pack_params->part_buffer_size = buf_size_avail;
     gpu_pack_params->cell_start_end_buffer_size = (int)fraction_of_memory_for_cell_md/(int)mem_req_leaf_computation;
     gpu_pack_params->cuda_blockid_buffer_size = (int)fraction_of_memory_for_blockid/(int)mem_req_CUDA_block;
+    const int leaf_metadata_capacity = min(gpu_pack_params->cell_start_end_buffer_size, gpu_pack_params->leaf_buffer_size);
+
+    /* If we can't allocate the requested pack_size leaf comp.s, let the user know!*/
+    if (leaf_metadata_capacity < gpu_pack_params->pack_size){
+      message("   Performance NOTE:           GPU memory is insufficient to allocate metadata for the requested pack "
+    		  "size of %d leaf computations.", gpu_pack_params->pack_size);
+      message("                               Limiting each GPU offload to %d leaf computations.", leaf_metadata_capacity);
+    }
     /* This is a check for over-spill (in case the sizes are bigger than what we can store as an int) */
     if(gpu_pack_params->part_buffer_size <=0 ||
             gpu_pack_params->cell_start_end_buffer_size <=0 ||

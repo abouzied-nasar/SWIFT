@@ -1599,9 +1599,17 @@ __attribute__((always_inline)) INLINE static void runner_gpu_pack_and_launch(
 
   md->n_leaves += md->task_n_leaves;
 
-  /* How many leaf cell interactions do we want to offload at once? */
-  const int target_n_leaves = md->params.pack_size;
-
+  /* How many leaf cell interactions do we want to, or can, offload at once? */
+  const int target_n_leaves_metadata = min(md->params.cell_start_end_buffer_size,
+		  md->params.leaf_buffer_size);
+  const int target_n_leaves = min(md->params.pack_size, target_n_leaves_metadata);
+#ifdef SWIFT_DEBUG_CHECKS
+  if (target_n_leaves <= 0){
+	  error("GPU leaf launch capacity is invalid: target=%d pack_size=%d "
+			  "cell_capacity=%d leaf_capacity=%d", target_n_leaves, md->params.pack_size,
+			  md->params.cell_start_end_buffer_size, md->params.leaf_buffer_size);
+  }
+#endif
   /* Maximum number of block metadata entries that can be held by one
    * offload buffer */
   const int n_blocks_max = md->params.cuda_blockid_buffer_size;
@@ -1802,7 +1810,7 @@ __attribute__((always_inline)) INLINE static void runner_gpu_pack_and_launch(
     task_last_packed_leaf[tind] = md->n_leaves_packed;
 
     /* Can we launch? */
-    if (md->n_leaves_packed == target_n_leaves) md->launch = 1;
+    if (md->n_leaves_packed >= target_n_leaves) md->launch = 1;
 
     /* Launch when:
      * 1. The normal packing target has been reached.

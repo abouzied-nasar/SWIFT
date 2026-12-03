@@ -245,13 +245,13 @@ void gpu_data_buffers_init(struct gpu_offload_data *buf, const struct gpu_global
 
     cu_error = cudaMalloc(
         (void **)&buf->gpu_md.d_density_sort_temp_storage,
-        temp_storage_bytes);
+		buf->gpu_md.density_sort_temp_storage_bytes);
 
     if (cu_error != cudaSuccess)
       error(
           "Failed to allocate density segmented sort temporary storage: "
           "CUDA error '%s' bytes=%zu entries=%zu segments=%d",
-          cudaGetErrorString(cu_error), temp_storage_bytes,
+          cudaGetErrorString(cu_error), buf->gpu_md.density_sort_temp_storage_bytes,
           sort_buffer_size, sort_request_capacity);
 
   #ifdef SWIFT_DEBUG_CHECKS
