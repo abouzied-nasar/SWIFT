@@ -53,6 +53,14 @@ void gpu_data_buffers_init(struct gpu_offload_data *buf, const struct gpu_global
   /*TODO: Do this properly rather than set it to 1*/
   const size_t n_bundles = 1;//params->n_bundles;
   const size_t part_buffer_size = params->part_buffer_size;
+  const size_t gpu_leaf_capacity = params->cell_start_end_buffer_size;
+  /* A pair leaf can add at most two unique cell and sort requests */
+  const size_t sort_request_capacity = 2 * gpu_leaf_capacity;
+  const size_t sort_offset_capacity = sort_request_capacity + 1;
+
+  if (sort_request_capacity > INT_MAX)
+	  error("GPU sort request capacity exceeds INT_MAX: %zu", sort_request_capacity);
+  const int sort_request_capacity_int = (int)sort_request_capacity;
 
   /* Initialise and set up metadata */
   struct gpu_pack_metadata *md = &(buf->md);
@@ -139,12 +147,6 @@ void gpu_data_buffers_init(struct gpu_offload_data *buf, const struct gpu_global
     *a cell, could be 10s or 1000s*/
   const size_t sort_buffer_size = 2 * n_blocks * GPU_THREAD_BLOCK_SIZE;
 
-  /* A pair leaf can add at most two unique cell and sort requests */
-  const int sort_request_capacity = 2 * params->leaf_buffer_size;
-  const size_t sort_offset_capacity =
-      (size_t)sort_request_capacity + 1;
-
-
   /* Allocate host memory for compact directional sort entries */
   cu_error = cudaMallocHost(
       (void **)&buf->gpu_md.sort_entries,
@@ -191,7 +193,8 @@ void gpu_data_buffers_init(struct gpu_offload_data *buf, const struct gpu_global
   }
 
   /* Allocate device memory for compact directional sort requests */
-  cu_error = cudaMalloc((void **)&buf->gpu_md.d_sort_requests, 2 * params->leaf_buffer_size * sizeof(struct gpu_sort_request));
+  cu_error = cudaMalloc((void **)&buf->gpu_md.d_sort_requests,
+		  sort_request_capacity * sizeof(struct gpu_sort_request));
   swift_assert(cu_error == cudaSuccess);
 
   /* Query and allocate density segmented sort temporary storage */
@@ -204,40 +207,40 @@ void gpu_data_buffers_init(struct gpu_offload_data *buf, const struct gpu_global
         buf->gpu_md.d_density_sort_keys_out,
         buf->gpu_md.d_density_sort_values_in,
         buf->gpu_md.d_density_sort_values_out,
-        sort_buffer_size, sort_request_capacity,
+        sort_buffer_size, sort_request_capacity_int,
         buf->gpu_md.d_density_sort_offsets, 0);
-
-    cu_error = cudaMalloc((void **)&buf->gpu_md.d_density_leaf_block_counts,
-        params->leaf_buffer_size * sizeof(int));
-    if (cu_error != cudaSuccess)
-      error("Failed to allocate density leaf block counts: CUDA error '%s' "
-          "bytes=%zu", cudaGetErrorString(cu_error),
-          (size_t)params->leaf_buffer_size * sizeof(int));
-
-    cu_error = cudaMalloc((void **)&buf->gpu_md.d_density_leaf_block_offsets,
-        params->leaf_buffer_size * sizeof(int));
-    if (cu_error != cudaSuccess)
-      error("Failed to allocate density leaf block offsets: CUDA error '%s' "
-          "bytes=%zu", cudaGetErrorString(cu_error),
-          (size_t)params->leaf_buffer_size * sizeof(int));
 
     if (cu_error != cudaSuccess)
       error(
           "Failed to query density segmented sort temporary storage: "
           "CUDA error '%s' entries=%zu segments=%d",
           cudaGetErrorString(cu_error), sort_buffer_size,
-          sort_request_capacity);
+          sort_request_capacity_int);
+
+    cu_error = cudaMalloc((void **)&buf->gpu_md.d_density_leaf_block_counts,
+    		gpu_leaf_capacity * sizeof(int));
+    if (cu_error != cudaSuccess)
+      error("Failed to allocate density leaf block counts: CUDA error '%s' "
+          "bytes=%zu", cudaGetErrorString(cu_error),
+          (size_t) gpu_leaf_capacity * sizeof(int));
+
+    cu_error = cudaMalloc((void **)&buf->gpu_md.d_density_leaf_block_offsets,
+        gpu_leaf_capacity * sizeof(int));
+    if (cu_error != cudaSuccess)
+      error("Failed to allocate density leaf block offsets: CUDA error '%s' "
+          "bytes=%zu", cudaGetErrorString(cu_error),
+          (size_t)gpu_leaf_capacity * sizeof(int));
 
     if (temp_storage_bytes == 0)
       error(
           "Density segmented sort returned zero temporary storage: "
           "entries=%zu segments=%d",
-          sort_buffer_size, sort_request_capacity);
+          sort_buffer_size, sort_request_capacity_int);
 
-    const size_t density_sort_temp_storage_bytes =
-        gpu_density_segmented_sort_temp_storage_bytes(sort_buffer_size, sort_request_capacity);
+    const size_t density_sort_temp_storage_bytes = temp_storage_bytes;
+
     const size_t density_block_scan_temp_storage_bytes =
-        gpu_density_block_scan_temp_storage_bytes(params->leaf_buffer_size);
+        gpu_density_block_scan_temp_storage_bytes(params->cell_start_end_buffer_size);
 
     buf->gpu_md.density_sort_temp_storage_bytes =
         density_sort_temp_storage_bytes > density_block_scan_temp_storage_bytes ?
@@ -252,7 +255,7 @@ void gpu_data_buffers_init(struct gpu_offload_data *buf, const struct gpu_global
           "Failed to allocate density segmented sort temporary storage: "
           "CUDA error '%s' bytes=%zu entries=%zu segments=%d",
           cudaGetErrorString(cu_error), buf->gpu_md.density_sort_temp_storage_bytes,
-          sort_buffer_size, sort_request_capacity);
+          sort_buffer_size, sort_request_capacity_int);
 
   #ifdef SWIFT_DEBUG_CHECKS
     const size_t permanent_storage_bytes =
@@ -263,14 +266,14 @@ void gpu_data_buffers_init(struct gpu_offload_data *buf, const struct gpu_global
     message(
         "Density segmented sort storage: entries=%zu segments=%d "
         "permanent_bytes=%zu temp_bytes=%zu",
-        sort_buffer_size, sort_request_capacity,
+        sort_buffer_size, sort_request_capacity_int,
         permanent_storage_bytes, temp_storage_bytes);
   #endif
   }
 
   /* Allocate the compact GPU sort request list */
-  buf->gpu_md.sort_requests = (struct gpu_sort_request *)malloc(
-      sort_request_capacity * sizeof(struct gpu_sort_request));
+  buf->gpu_md.sort_requests = (struct gpu_sort_request *)
+		  malloc(2 * params->leaf_buffer_size * sizeof(struct gpu_sort_request));
   swift_assert(buf->gpu_md.sort_requests != NULL);
   /* Allocate direct lookup array for every unique cell and sort direction */
   buf->gpu_md.sort_request_index = (int *)malloc(
@@ -285,7 +288,7 @@ void gpu_data_buffers_init(struct gpu_offload_data *buf, const struct gpu_global
   /* Allocate device memory for the sort metadata of each leaf computation */
   cu_error = cudaMalloc(
       (void **)&buf->gpu_md.d_leaf_sort_metadata,
-      params->leaf_buffer_size *
+      gpu_leaf_capacity *
           sizeof(struct gpu_leaf_sort_metadata));
   swift_assert(cu_error == cudaSuccess);
 

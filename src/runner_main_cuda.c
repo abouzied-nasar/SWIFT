@@ -173,6 +173,8 @@ void *runner_main_cuda(void *data) {
   struct engine *e = r->e;
   struct scheduler *sched = &e->sched;
 
+//  message("GPU init runner=%d cpuid=%d", r->id, r->cpuid);
+  if (r->cpuid == 0) message("GPU init cpuid=0 reached by runner=%d", r->id);
   /* Initialise cuda context for this thread. */
   gpu_init_thread(e, r->cpuid);
 
