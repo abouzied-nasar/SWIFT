@@ -65,7 +65,9 @@ void gpu_init_thread(struct engine *e, const int cpuid) {
     swift_assert(cu_error == cudaSuccess);
 
     dev_id = engine_rank % n_devices;
-    message("engine_rank %i got GPU %i", engine_rank, dev_id);
+    if (cpuid == 0){
+      message("engine_rank %i got GPU %i", engine_rank, dev_id);
+    }
   }
 #endif
 
@@ -100,10 +102,10 @@ void gpu_init_thread(struct engine *e, const int cpuid) {
         gpu_pack_params->bundle_size * nPartsPerCell / GPU_THREAD_BLOCK_SIZE);
     message("   Target n_blocks per stream: %d",
             gpu_pack_params->pack_size * nPartsPerCell / GPU_THREAD_BLOCK_SIZE);
-    message("   Leaf cell buffer size:      %i",
-            gpu_pack_params->leaf_buffer_size);
-    message("   Particles buffer size:      %ld",
-            gpu_pack_params->part_buffer_size);
+//    message("   Leaf cell buffer size:      %i",
+//            gpu_pack_params->leaf_buffer_size);
+//    message("   Particles buffer size:      %ld",
+//            gpu_pack_params->part_buffer_size);|
     message("   Pack size:                  %i", gpu_pack_params->pack_size);
     message("   Bundle size:                %i", gpu_pack_params->bundle_size);
     message("   Test param size:            %i", gpu_pack_params->tester_param);
@@ -206,6 +208,10 @@ void gpu_init_thread(struct engine *e, const int cpuid) {
   if(cpuid == 0){
     gpu_pack_params->part_buffer_size = buf_size_avail;
     gpu_pack_params->cell_start_end_buffer_size = (int)fraction_of_memory_for_cell_md/(int)mem_req_leaf_computation;
+
+    if (gpu_pack_params->leaf_buffer_size > gpu_pack_params->cell_start_end_buffer_size){
+      gpu_pack_params->leaf_buffer_size = gpu_pack_params->cell_start_end_buffer_size;
+    }
     gpu_pack_params->cuda_blockid_buffer_size = (int)fraction_of_memory_for_blockid/(int)mem_req_CUDA_block;
     const int leaf_metadata_capacity = min(gpu_pack_params->cell_start_end_buffer_size, gpu_pack_params->leaf_buffer_size);
 
@@ -220,6 +226,12 @@ void gpu_init_thread(struct engine *e, const int cpuid) {
             gpu_pack_params->cell_start_end_buffer_size <=0 ||
             gpu_pack_params->cuda_blockid_buffer_size <=0)
         error("Trying to define negative CPU/GPU buffer size. Likely a signed int overflow");
+  }
+  if (cpuid == 0) {
+	  message("   Leaf cell buffer size:      %i",
+			  gpu_pack_params->leaf_buffer_size);
+	  message("   Particles buffer size:      %ld",
+			  gpu_pack_params->part_buffer_size);
   }
 
 }
