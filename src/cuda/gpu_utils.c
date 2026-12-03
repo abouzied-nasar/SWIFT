@@ -66,7 +66,7 @@ void gpu_init_thread(struct engine *e, const int cpuid) {
 
     dev_id = engine_rank % n_devices;
     if (cpuid == 0){
-      message("engine_rank %i got GPU %i", engine_rank, dev_id);
+      message("   Engine_rank %i got GPU %i", engine_rank, dev_id);
     }
   }
 #endif
@@ -102,10 +102,6 @@ void gpu_init_thread(struct engine *e, const int cpuid) {
         gpu_pack_params->bundle_size * nPartsPerCell / GPU_THREAD_BLOCK_SIZE);
     message("   Target n_blocks per stream: %d",
             gpu_pack_params->pack_size * nPartsPerCell / GPU_THREAD_BLOCK_SIZE);
-//    message("   Leaf cell buffer size:      %i",
-//            gpu_pack_params->leaf_buffer_size);
-//    message("   Particles buffer size:      %ld",
-//            gpu_pack_params->part_buffer_size);|
     message("   Pack size:                  %i", gpu_pack_params->pack_size);
     message("   Bundle size:                %i", gpu_pack_params->bundle_size);
     message("   Test param size:            %i", gpu_pack_params->tester_param);
@@ -135,20 +131,20 @@ void gpu_init_thread(struct engine *e, const int cpuid) {
   }
 
   /*Get sizes of all the structs containing particle data*/
-  size_t mem_send_d = sizeof(struct gpu_part_data_d);
-  size_t mem_send_g = sizeof(struct gpu_part_data_g);
-  size_t mem_send_f = sizeof(struct gpu_part_data_f);
-  size_t mem_recv_d = sizeof(struct gpu_part_recv_d);
-  size_t mem_recv_g = sizeof(struct gpu_part_recv_g);
-  size_t mem_recv_f = sizeof(struct gpu_part_recv_f);
+  const size_t mem_send_d = sizeof(struct gpu_part_data_d);
+  const size_t mem_send_g = sizeof(struct gpu_part_data_g);
+  const size_t mem_send_f = sizeof(struct gpu_part_data_f);
+  const size_t mem_recv_d = sizeof(struct gpu_part_recv_d);
+  const size_t mem_recv_g = sizeof(struct gpu_part_recv_g);
+  const size_t mem_recv_f = sizeof(struct gpu_part_recv_f);
 
   /* Total mem required per thread per particle */
-  double mem_req_part = mem_send_d + mem_send_g + mem_send_f
+  const double mem_req_part = mem_send_d + mem_send_g + mem_send_f
 		  + mem_recv_d + mem_recv_g + mem_recv_f;
 
   /* Memory required per leaf computation launched */
-  double mem_req_leaf_computation = 3 * sizeof(int4) + sizeof(struct gpu_leaf_sort_metadata)
-      + 2 * sizeof(struct gpu_sort_request) + 4 * sizeof(int);
+  const double mem_req_leaf_computation = 3 * (sizeof(int4) + sizeof(struct gpu_leaf_sort_metadata)
+      + 2 * sizeof(struct gpu_sort_request)) + 4 * sizeof(int);
 
   /* This is memory required for the sorting and to use CUDA's radix sorts
    * TODO: Will need updating with #ifdefs or something if memory required is different for HIP APIs*/
@@ -159,7 +155,7 @@ void gpu_init_thread(struct engine *e, const int cpuid) {
   /* Conservative density segmented sort temporary storage allowance */
   const double density_segmented_sort_temp_bytes_per_entry = 2 * density_segmented_sort_bytes_per_entry;
   /* Memory required per CUDA block launched including worst-case directional sort storage */
-  double mem_req_CUDA_block = 3 * sizeof(int4) + 2 * GPU_THREAD_BLOCK_SIZE * (3 * existing_sort_bytes_per_entry
+  const double mem_req_CUDA_block = 3 * sizeof(int4) + 2 * GPU_THREAD_BLOCK_SIZE * (3 * existing_sort_bytes_per_entry
       + density_segmented_sort_bytes_per_entry + density_segmented_sort_temp_bytes_per_entry);
 
   /* Now we need to figure out how much memory to assign to what */
@@ -182,14 +178,14 @@ void gpu_init_thread(struct engine *e, const int cpuid) {
 #endif
 
   /*Figure out how much memory we need per particle*/
-  double total_memory_per_particle = mem_req_part + mem_req_leaf_computation/np_per_cell +
+  const double total_memory_per_particle = mem_req_part + mem_req_leaf_computation/np_per_cell +
 		  mem_req_CUDA_block/GPU_THREAD_BLOCK_SIZE;
 
   /*Now figure out what fraction of freemem we assign to what*/
-  double fraction_of_memory_for_parts = free_mem_per_thread * mem_req_part/total_memory_per_particle;
-  double fraction_of_memory_for_cell_md = free_mem_per_thread *
+  const double fraction_of_memory_for_parts = free_mem_per_thread * mem_req_part/total_memory_per_particle;
+  const double fraction_of_memory_for_cell_md = free_mem_per_thread *
 		  mem_req_leaf_computation/(np_per_cell * total_memory_per_particle);
-  double fraction_of_memory_for_blockid = free_mem_per_thread *
+  const double fraction_of_memory_for_blockid = free_mem_per_thread *
 		  mem_req_CUDA_block/(GPU_THREAD_BLOCK_SIZE * total_memory_per_particle);
 
   /* Now simply calculate how much of each data type we can fit into the fraction of memory allocated and assign
@@ -197,7 +193,7 @@ void gpu_init_thread(struct engine *e, const int cpuid) {
    * what we can store as an int */
   /* TODO: part_buffer_size is currently read in from yml. For now over-write it here
    * but come back and make it so that we no longer read it in. */
-  long buf_size_avail = (long)fraction_of_memory_for_parts/(long)mem_req_part;
+  const long buf_size_avail = (long)(fraction_of_memory_for_parts/mem_req_part);
   /*NOTE: part_buffer_size is a global parameter (one value for all threads) so only do this check once */
   if(buf_size_avail < gpu_pack_params->part_buffer_size && cpuid == 0)
 	  error("Only %.4gGB memory available on GPU per thread -> This fits %ld particles in buffer per thread but "
@@ -207,16 +203,16 @@ void gpu_init_thread(struct engine *e, const int cpuid) {
   /* Now assign the sizes we calculate */
   if(cpuid == 0){
     gpu_pack_params->part_buffer_size = buf_size_avail;
-    gpu_pack_params->cell_start_end_buffer_size = (int)fraction_of_memory_for_cell_md/(int)mem_req_leaf_computation;
+    gpu_pack_params->cell_start_end_buffer_size = (int)(fraction_of_memory_for_cell_md / mem_req_leaf_computation);
 
     if (gpu_pack_params->leaf_buffer_size > gpu_pack_params->cell_start_end_buffer_size){
       gpu_pack_params->leaf_buffer_size = gpu_pack_params->cell_start_end_buffer_size;
     }
-    gpu_pack_params->cuda_blockid_buffer_size = (int)fraction_of_memory_for_blockid/(int)mem_req_CUDA_block;
-    const int leaf_metadata_capacity = min(gpu_pack_params->cell_start_end_buffer_size, gpu_pack_params->leaf_buffer_size);
+    gpu_pack_params->cuda_blockid_buffer_size = (int)(fraction_of_memory_for_blockid / mem_req_CUDA_block);
+    const int leaf_metadata_capacity = gpu_pack_params->leaf_buffer_size;
 
     /* If we can't allocate the requested pack_size leaf comp.s, let the user know!*/
-    if (leaf_metadata_capacity < gpu_pack_params->pack_size){
+    if (leaf_metadata_capacity < gpu_pack_params->pack_size && engine_rank == 0){
       message("   Performance NOTE:           GPU memory is insufficient to allocate metadata for the requested pack "
     		  "size of %d leaf computations.", gpu_pack_params->pack_size);
       message("                               Limiting each GPU offload to %d leaf computations.", leaf_metadata_capacity);
@@ -227,7 +223,7 @@ void gpu_init_thread(struct engine *e, const int cpuid) {
             gpu_pack_params->cuda_blockid_buffer_size <=0)
         error("Trying to define negative CPU/GPU buffer size. Likely a signed int overflow");
   }
-  if (cpuid == 0) {
+  if (cpuid == 0 && engine_rank == 0) {
 	  message("   Leaf cell buffer size:      %i",
 			  gpu_pack_params->leaf_buffer_size);
 	  message("   Particles buffer size:      %ld",
