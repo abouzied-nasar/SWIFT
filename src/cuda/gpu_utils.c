@@ -204,12 +204,8 @@ void gpu_init_thread(struct engine *e, const int cpuid) {
   if(cpuid == 0){
     gpu_pack_params->part_buffer_size = buf_size_avail;
     gpu_pack_params->cell_start_end_buffer_size = (int)(fraction_of_memory_for_cell_md / mem_req_leaf_computation);
-
-    if (gpu_pack_params->leaf_buffer_size > gpu_pack_params->cell_start_end_buffer_size){
-      gpu_pack_params->leaf_buffer_size = gpu_pack_params->cell_start_end_buffer_size;
-    }
     gpu_pack_params->cuda_blockid_buffer_size = (int)(fraction_of_memory_for_blockid / mem_req_CUDA_block);
-    const int leaf_metadata_capacity = gpu_pack_params->leaf_buffer_size;
+    const int leaf_metadata_capacity = gpu_pack_params->cell_start_end_buffer_size;
 
     /* If we can't allocate the requested pack_size leaf comp.s, let the user know!*/
     if (leaf_metadata_capacity < gpu_pack_params->pack_size && engine_rank == 0){
@@ -224,10 +220,9 @@ void gpu_init_thread(struct engine *e, const int cpuid) {
         error("Trying to define negative CPU/GPU buffer size. Likely a signed int overflow");
   }
   if (cpuid == 0 && engine_rank == 0) {
-	  message("   Leaf cell buffer size:      %i",
-			  gpu_pack_params->leaf_buffer_size);
-	  message("   Particles buffer size:      %ld",
-			  gpu_pack_params->part_buffer_size);
+   message("   Recursion leaf buffer size: %i", gpu_pack_params->leaf_buffer_size);
+   message("   GPU offload leaf capacity:  %i", gpu_pack_params->cell_start_end_buffer_size);
+   message("   Particles buffer size:      %ld", gpu_pack_params->part_buffer_size);
   }
 
 }
