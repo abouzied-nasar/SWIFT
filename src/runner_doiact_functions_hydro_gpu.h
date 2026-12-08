@@ -1432,11 +1432,13 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch_density(
    * This counts as packing but can only be done once we're ready to launch*/
   finalise_gpu_metadata(buf);
 
+  timers_gpu_wall_start();
   TIMER_TIC;
 
   runner_gpu_launch(r, buf, stream, d_a, d_H, task_subtype_gpu_density);
 
   TIMER_TOC(timer_gpu_launch_d);
+  timers_gpu_wall_stop();
 }
 
 /**
@@ -1457,11 +1459,13 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch_gradient(
 	* This counts as packing but can only be done once we're ready to launch*/
   finalise_gpu_metadata(buf);
 
+  timers_gpu_wall_start();
   TIMER_TIC;
 
   runner_gpu_launch(r, buf, stream, d_a, d_H, task_subtype_gpu_gradient);
 
   TIMER_TOC(timer_gpu_launch_g);
+  timers_gpu_wall_stop();
 }
 
 /**
@@ -1482,11 +1486,13 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch_force(
 	* This counts as packing but can only be done once we're ready to launch*/
   finalise_gpu_metadata(buf);
 
+  timers_gpu_wall_start();
   TIMER_TIC;
 
   runner_gpu_launch(r, buf, stream, d_a, d_H, task_subtype_gpu_force);
 
   TIMER_TOC(timer_gpu_launch_f);
+  timers_gpu_wall_stop();
 }
 
 /**

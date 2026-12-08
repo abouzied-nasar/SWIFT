@@ -27,6 +27,7 @@
 
 /* Some standard headers. */
 #include <stdio.h>
+#include <pthread.h>
 
 /* Local includes. */
 #include "clocks.h"
@@ -162,6 +163,48 @@ const char *timers_names[timer_count] = {
     "gpu_pair_recurse",
 };
 
+/* Wall-clock union of GPU offload intervals across all runner threads. This is designed to measure the elapsed time
+ * whenever at least one runner is offloading, without double-counting overlapping offloads.
+ * This gives us a better estimate of how much wall-clock time the offload itself (gpu_launch) requires */
+#ifdef SWIFT_USE_TIMERS
+static struct {
+  pthread_mutex_t mutex;
+  int active;
+  ticks start;
+  ticks total;
+} gpu_wall_timer = {PTHREAD_MUTEX_INITIALIZER, 0, 0, 0};
+
+/* Start timing when the first thread begins offloading */
+void timers_gpu_wall_start(void) {
+  pthread_mutex_lock(&gpu_wall_timer.mutex);
+  if (gpu_wall_timer.active == 0) gpu_wall_timer.start = getticks();
+  /*Increment how many threads are actively offloading*/
+  gpu_wall_timer.active++;
+  pthread_mutex_unlock(&gpu_wall_timer.mutex);
+}
+
+/* Stop timing when the last thread finishes offloading */
+void timers_gpu_wall_stop(void) {
+  pthread_mutex_lock(&gpu_wall_timer.mutex);
+  if (gpu_wall_timer.active <= 0)
+    error("GPU wall timer stopped without a matching start");
+  /* Decrement how many threads are actively offloading */
+  gpu_wall_timer.active--;
+  /* Only add to the total time if we've gone from one or more threads offloading to no threads offloading*/
+  if (gpu_wall_timer.active == 0)
+    gpu_wall_timer.total += getticks() - gpu_wall_timer.start;
+  pthread_mutex_unlock(&gpu_wall_timer.mutex);
+}
+
+/* Return accumulated wall time */
+static ticks timers_gpu_wall_read(void) {
+  pthread_mutex_lock(&gpu_wall_timer.mutex);
+  ticks total = gpu_wall_timer.total;
+  pthread_mutex_unlock(&gpu_wall_timer.mutex);
+  return total;
+}
+#endif
+
 /* File to store the timers */
 static FILE *timers_file;
 
@@ -172,6 +215,14 @@ static FILE *timers_file;
 void timers_reset_all(void) {
 
   for (int k = 0; k < timer_count; k++) timers[k] = 0;
+#ifdef SWIFT_USE_TIMERS
+  pthread_mutex_lock(&gpu_wall_timer.mutex);
+  if (gpu_wall_timer.active != 0)
+    error("Cannot reset GPU wall timer while offloads are active");
+  gpu_wall_timer.start = 0;
+  gpu_wall_timer.total = 0;
+  pthread_mutex_unlock(&gpu_wall_timer.mutex);
+#endif
 }
 
 /**
@@ -183,6 +234,11 @@ void timers_print(int step) {
   fprintf(timers_file, "%d\t", step);
   for (int k = 0; k < timer_count; k++)
     fprintf(timers_file, "%25.3f ", clocks_from_ticks(timers[k]));
+#ifdef SWIFT_USE_TIMERS
+  fprintf(timers_file, "%25.3f ", clocks_from_ticks(timers_gpu_wall_read()));
+#else
+  fprintf(timers_file, "%25.3f ", 0.0);
+#endif
   fprintf(timers_file, "\n");
   fflush(timers_file);
 }
@@ -202,6 +258,7 @@ void timers_open_file(int rank) {
   fprintf(timers_file, "# timers: \n# step |");
   for (int k = 0; k < timer_count; k++)
     fprintf(timers_file, "%25s ", timers_names[k]);
+  fprintf(timers_file, "%25s ", "gpu_offload_wall");
   fprintf(timers_file, "\n");
 }
 

@@ -20,6 +20,7 @@ GPU_TIMERS = [
     "gpu_launch_force",
     "gpu_self_recurse",
     "gpu_pair_recurse",
+    "gpu_offload_wall",
 ]
 
 
@@ -241,6 +242,8 @@ print("Summary:\n")
 print(f"Pack    : {pack_total:.3f} ms")
 print(f"Unpack  : {unpack_total:.3f} ms")
 print(f"Launch  : {launch_total:.3f} ms")
+if "gpu_offload_wall" in timer_names:
+    print(f"Offload wall: {averages[timer_names.index('gpu_offload_wall')]:.3f} ms")
 print(f"Recurse : {recurse_total:.3f} ms")
 
 with open(

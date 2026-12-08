@@ -187,6 +187,17 @@ INLINE static ticks timers_toc(unsigned int t, ticks tic) {
 #define TIMER_TOC2(t) (void)0
 #endif
 
+/* GPU offload wall-clock timer, shared by all runner threads */
+#ifdef SWIFT_USE_TIMERS
+/* Start or join an ongoing GPU offload timing interval */
+void timers_gpu_wall_start(void);
+/* Finish an offload and accumulate elapsed time when the last runner exits */
+void timers_gpu_wall_stop(void);
+#else
+#define timers_gpu_wall_start() (void)0
+#define timers_gpu_wall_stop() (void)0
+#endif
+
 /* Function prototypes. */
 void timers_reset_all(void);
 void timers_open_file(int rank);
