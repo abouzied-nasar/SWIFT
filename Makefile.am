@@ -117,7 +117,7 @@ if HAVEKOKKOS
 bin_PROGRAMS += swift_kokkos
 swift_kokkos_SOURCES = swift.c
 swift_kokkos_CFLAGS = $(swift_CFLAGS) -DWITH_KOKKOS
-swift_kokkos_LDADD = src/libswiftsim_kokkos.la src/libswift_kokkos.la argparse/libargparse.la $(VELOCIRAPTOR_LIBS) $(EXTRA_LIBS) $(LD_CSDS) $(KOKKOS_LIBS)
+swift_kokkos_LDADD = $(swift_LDADD) src/libswift_kokkos.la
 swift_kokkos_LDFLAGS = $(AM_LDFLAGS) $(KOKKOS_LDFLAGS)
 swift_kokkos_LINK = $(LIBTOOL) $(AM_V_lt) --tag=CXX $(AM_LIBTOOLFLAGS) $(LIBTOOLFLAGS) --mode=link $(CXX) $(CXXFLAGS) $(KOKKOS_CXXFLAGS) $(swift_kokkos_LDFLAGS) $(LDFLAGS) -o $@
 endif
@@ -162,5 +162,3 @@ fof_mpi_LDADD =  src/.libs/libswiftsim_mpi.a argparse/.libs/libargparse.a $(MPI_
 
 # Non-standard files that should be part of the distribution.
 EXTRA_DIST = INSTALL.swift .clang-format format.sh
-
-EXTRA_DIST += tools/kokkos/cosma-env.sh

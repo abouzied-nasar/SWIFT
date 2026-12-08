@@ -45,7 +45,7 @@
 #include "swift.h"
 
 #ifdef WITH_KOKKOS
-#include "kokkos/swift_kokkos.h"
+#include "src/kokkos/swift_kokkos.h"
 #endif
 
 /* Engine policy flags. */
@@ -84,20 +84,6 @@ static int handle_cmdparam(struct argparse *self,
  *
  */
 int main(int argc, char *argv[]) {
-
-#ifdef WITH_KOKKOS
-  /* Build integration only: hydrodynamics still uses the CPU implementation. */
-  if (swift_kokkos_initialize() != 0) return EXIT_FAILURE;
-  if (atexit(swift_kokkos_finalize) != 0) {
-    swift_kokkos_finalize();
-    return EXIT_FAILURE;
-  }
-  if (argc == 2 && strcmp(argv[1], "--kokkos-check") == 0)
-    return swift_kokkos_self_test();
-  printf(
-      "Kokkos backend: %s (build integration; hydrodynamics remains on CPU)\n",
-      swift_kokkos_backend());
-#endif
 
   struct clocks_time tic, toc;
   struct engine e;
@@ -735,6 +721,15 @@ int main(int argc, char *argv[]) {
 
   /* Genesis 1.1: And then, there was time ! */
   clocks_set_cpufreq(cpufreq);
+
+#ifdef WITH_KOKKOS
+  if (swift_kokkos_initialize() != 0) error("Failed to initialize Kokkos.");
+  if (atexit(swift_kokkos_finalize) != 0) {
+    swift_kokkos_finalize();
+    error("Failed to register Kokkos finalization.");
+  }
+  message("Using Kokkos backend %s.", swift_kokkos_backend());
+#endif
 
   /* Are we running with gravity */
   const int with_gravity = (with_self_gravity || with_external_gravity);

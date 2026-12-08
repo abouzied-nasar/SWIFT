@@ -41,9 +41,8 @@ HIP_FLAGS = $(HIP_CFLAGS) -D__HIP_PLATFORM_AMD__ -DWITH_HIP
 # Build the libswiftsim library and a convenience library just for the gravity tasks
 lib_LTLIBRARIES = libswiftsim.la
 noinst_LTLIBRARIES = libgrav.la
-# Optional Kokkos variant, alongside the existing CPU/CUDA variants.
+# Optional bridge between SWIFT and the installed Kokkos library.
 if HAVEKOKKOS
-lib_LTLIBRARIES += libswiftsim_kokkos.la
 noinst_LTLIBRARIES += libswift_kokkos.la
 endif
 
@@ -580,6 +579,7 @@ nobase_noinst_HEADERS += fvpm_geometry/Gizmo/MFM/fvpm_geometry.h fvpm_geometry/G
 nobase_noinst_HEADERS += cuda/gpu_part_structs.h
 nobase_noinst_HEADERS += runner_doiact_functions_hydro_gpu.h cuda/gpu_launch.h
 nobase_noinst_HEADERS += cuda/device_functions.cuh cuda/cuda_particle_kernels.cuh
+nobase_noinst_HEADERS += kokkos/swift_kokkos.h
 
 # TODO: Add HIP C-headers without base files here
 
@@ -601,16 +601,11 @@ libswiftsim_la_LIBADD = $(GRACKLE_LIBS) $(VELOCIRAPTOR_LIBS) libgrav.la
 
 # Kokkos implementation is compiled by CXX; the simulation remains C.
 if HAVEKOKKOS
-libswift_kokkos_la_SOURCES = kokkos/swift_kokkos.cpp kokkos/swift_kokkos.h
+libswift_kokkos_la_SOURCES = kokkos/swift_kokkos.cpp
 libswift_kokkos_la_CPPFLAGS = $(AM_CPPFLAGS) $(KOKKOS_CPPFLAGS)
 libswift_kokkos_la_CXXFLAGS = $(AM_CXXFLAGS) $(KOKKOS_CXXFLAGS)
 libswift_kokkos_la_LIBADD = $(KOKKOS_LIBS)
 libswift_kokkos_la_LDFLAGS = $(KOKKOS_LDFLAGS)
-
-libswiftsim_kokkos_la_SOURCES = $(AM_SOURCES) $(CPU_SOURCES)
-libswiftsim_kokkos_la_CFLAGS = $(AM_CFLAGS) -DWITH_KOKKOS
-libswiftsim_kokkos_la_LDFLAGS = $(AM_LDFLAGS) $(EXTRA_LIBS) -version-info 0:0:0
-libswiftsim_kokkos_la_LIBADD = $(GRACKLE_LIBS) $(VELOCIRAPTOR_LIBS) libgrav.la
 endif
 
 # Sources and flags for MPI library
