@@ -746,9 +746,10 @@ __attribute__((always_inline)) INLINE static void pack_cell_particles_in_unique_
   /* Get how many particles we've packed until now */
   int pack_ind = md->count_parts_unique;
 
-  int last_ind = pack_ind + cii_count;
-  if (cii != cjj) last_ind += cjj_count; /* packing pair interaction */
-  if (last_ind >= md->params.part_buffer_size) {
+  /* Remember we have an extra slot for the cell position. Add 1 to count*/
+  int next_ind = pack_ind + cii_count + 1;
+  if (cii != cjj) next_ind += cjj_count + 1; /* packing pair interaction */
+  if (next_ind > md->params.part_buffer_size) {
     error(
         "Exceeded particle buffer size. Increase "
         "Scheduler:gpu_part_buffer_size."
