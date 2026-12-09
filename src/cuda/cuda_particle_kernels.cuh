@@ -41,6 +41,8 @@ extern "C" {
 #include <cfloat>
 #include <limits.h>
 
+#define GPU_DENSITY_SMALL_SORT_SIZE 128
+
 /**
  * @brief Generate density directional sort keys, values and segment offsets
  *
@@ -54,24 +56,95 @@ extern "C" {
 __global__ void cuda_kernel_prepare_density_sort_inputs(
     const struct gpu_part_send_d *__restrict__ d_parts_send,
     const struct gpu_sort_request *__restrict__ d_sort_requests,
-    float *__restrict__ d_sort_keys,
-    int *__restrict__ d_sort_values,
+    float *__restrict__ d_sort_keys_in,
+    int *__restrict__ d_sort_values_in,
+    float *__restrict__ d_sort_keys_out,
+    int *__restrict__ d_sort_values_out,
     int *__restrict__ d_sort_offsets,
+	int *__restrict__ d_sort_begin_offsets,
+	int *__restrict__ d_sort_end_offsets,
     const int n_sort_requests) {
+
   const int request_id = blockIdx.x;
   if (request_id >= n_sort_requests) return;
+
   const struct gpu_sort_request request = d_sort_requests[request_id];
-  if (threadIdx.x == 0) {
+  const int tid = threadIdx.x;
+
+  if (tid == 0) {
     d_sort_offsets[request_id] = request.sort_start;
     if (request_id == n_sort_requests - 1) d_sort_offsets[n_sort_requests] = request.sort_start + request.count;
+
+    /* Skip small segments in CUB as they are already sorted */
+    d_sort_begin_offsets[request_id] = request.sort_start;
+    d_sort_end_offsets[request_id] = request.count <= GPU_DENSITY_SMALL_SORT_SIZE ?
+    		request.sort_start : request.sort_start + request.count;
   }
-  for (int local_id = threadIdx.x; local_id < request.count; local_id += blockDim.x) {
-    const int packed_id = request.packed_start + local_id;
-    const int sort_position = request.sort_start + local_id;
-    const struct gpu_part_data_d part = d_parts_send[packed_id].p_data;
-    const double d = part.x_y.x * gpu_runner_shift[request.sid][0] + part.x_y.y * gpu_runner_shift[request.sid][1] + part.z_h.x * gpu_runner_shift[request.sid][2];
-    d_sort_keys[sort_position] = (float)d;
-    d_sort_values[sort_position] = packed_id;
+
+  if (request.count <= GPU_DENSITY_SMALL_SORT_SIZE) {
+    __shared__ float s_keys[GPU_DENSITY_SMALL_SORT_SIZE];
+    __shared__ int s_values[GPU_DENSITY_SMALL_SORT_SIZE];
+
+    /* Generate directional projections directly in shared memory */
+    if (tid < GPU_DENSITY_SMALL_SORT_SIZE) {
+      if (tid < request.count) {
+        const int packed_id = request.packed_start + tid;
+        const struct gpu_part_data_d part = d_parts_send[packed_id].p_data;
+        const double d = part.x_y.x * gpu_runner_shift[request.sid][0] + part.x_y.y * gpu_runner_shift[request.sid][1] + part.z_h.x * gpu_runner_shift[request.sid][2];
+        s_keys[tid] = (float)d;
+        s_values[tid] = packed_id;
+      } else {
+        /* Pad unused entries */
+        s_keys[tid] = FLT_MAX;
+        s_values[tid] = INT_MAX;
+      }
+    }
+    __syncthreads();
+
+    /* Sort key-value pairs using bitonic sorting */
+    for (int k = 2; k <= GPU_DENSITY_SMALL_SORT_SIZE; k <<= 1) {
+      for (int j = k >> 1; j > 0; j >>= 1) {
+        if (tid < GPU_DENSITY_SMALL_SORT_SIZE) {
+
+          const int partner = tid ^ j;
+          if (partner > tid) {
+
+            const bool ascending = ((tid & k) == 0);
+            const float key_a = s_keys[tid];
+            const float key_b = s_keys[partner];
+            if ((key_a > key_b) == ascending) {
+
+              s_keys[tid] = key_b;
+              s_keys[partner] = key_a;
+              const int value_a = s_values[tid];
+              s_values[tid] = s_values[partner];
+              s_values[partner] = value_a;
+            }
+          }
+        }
+        __syncthreads();
+      }
+    }
+
+    /* Write sorted projections and particle indices */
+    if (tid < request.count) {
+
+      const int sort_position = request.sort_start + tid;
+      d_sort_keys_out[sort_position] = s_keys[tid];
+      d_sort_values_out[sort_position] = s_values[tid];
+    }
+
+  } else {
+    /* Generate projections for larger segments to be sorted by CUB */
+    for (int local_id = tid; local_id < request.count; local_id += blockDim.x) {
+
+      const int packed_id = request.packed_start + local_id;
+      const int sort_position = request.sort_start + local_id;
+      const struct gpu_part_data_d part = d_parts_send[packed_id].p_data;
+      const double d = part.x_y.x * gpu_runner_shift[request.sid][0] + part.x_y.y * gpu_runner_shift[request.sid][1] + part.z_h.x * gpu_runner_shift[request.sid][2];
+      d_sort_keys_in[sort_position] = (float)d;
+      d_sort_values_in[sort_position] = packed_id;
+    }
   }
 }
 

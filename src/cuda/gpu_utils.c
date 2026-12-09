@@ -144,7 +144,7 @@ void gpu_init_thread(struct engine *e, const int cpuid) {
 
   /* Memory required per leaf computation launched */
   const double mem_req_leaf_computation = 3 * (sizeof(int4) + sizeof(struct gpu_leaf_sort_metadata)
-      + 2 * sizeof(struct gpu_sort_request)) + 4 * sizeof(int);
+      + 2 * sizeof(struct gpu_sort_request)) + 8 * sizeof(int);
 
   /* This is memory required for the sorting and to use CUDA's radix sorts
    * TODO: Will need updating with #ifdefs or something if memory required is different for HIP APIs*/

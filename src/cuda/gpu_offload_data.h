@@ -130,6 +130,10 @@ struct gpu_offload_data {
     int *d_density_sort_values_out;
     /* Contiguous density segmented sort boundaries */
     int *d_density_sort_offsets;
+    /* Start offsets for density segments processed by CUB */
+    int *d_density_sort_begin_offsets;
+    /* End offsets for density segments processed by CUB */
+    int *d_density_sort_end_offsets;
     /* Temporary storage used by the density segmented sort */
     void *d_density_sort_temp_storage;
     /* Number of bytes allocated for density segmented sort temporary storage */

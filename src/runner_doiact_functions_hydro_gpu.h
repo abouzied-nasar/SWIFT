@@ -1163,7 +1163,8 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
     /* Construct and sort fresh density directional keys and values on the GPU */
     cu_error = gpu_launch_prepare_density_sorts(buf->d_parts_send_d, gpu_md->d_sort_requests,
         gpu_md->d_density_sort_keys_in, gpu_md->d_density_sort_keys_out, gpu_md->d_density_sort_values_in,
-        gpu_md->d_density_sort_values_out, gpu_md->d_density_sort_offsets, gpu_md->d_density_sort_temp_storage,
+        gpu_md->d_density_sort_values_out, gpu_md->d_density_sort_offsets, buf->gpu_md.d_density_sort_begin_offsets,
+		buf->gpu_md.d_density_sort_end_offsets, gpu_md->d_density_sort_temp_storage,
         gpu_md->density_sort_temp_storage_bytes, md->n_sort_entries_packed, gpu_md->n_sort_requests, stream[0]);
     if (cu_error != cudaSuccess)
       error("CUDA density segmented sort failed: CUDA error '%s' for task_subtype %s cpuid=%d sort_entries=%d sort_requests=%d",

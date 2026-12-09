@@ -135,13 +135,16 @@ cudaError_t gpu_launch_prepare_density_sorts(
  const struct gpu_sort_request *__restrict__ d_sort_requests,
  float *__restrict__ d_sort_keys_in, float *__restrict__ d_sort_keys_out,
  int *__restrict__ d_sort_values_in, int *__restrict__ d_sort_values_out,
- int *__restrict__ d_sort_offsets, void *d_sort_temp_storage,
+ int *__restrict__ d_sort_offsets, int *__restrict__ d_sort_begin_offsets,
+ int *__restrict__ d_sort_end_offsets, void *d_sort_temp_storage,
  const size_t sort_temp_storage_bytes, const size_t n_sort_entries,
  const int n_sort_requests, cudaStream_t stream) {
 
  if (n_sort_requests == 0) return cudaSuccess;
 
- cuda_kernel_prepare_density_sort_inputs<<<n_sort_requests, GPU_THREAD_BLOCK_SIZE, 0, stream>>>(d_parts_send, d_sort_requests, d_sort_keys_in, d_sort_values_in, d_sort_offsets, n_sort_requests);
+ cuda_kernel_prepare_density_sort_inputs<<<n_sort_requests, 128, 0, stream>>>(d_parts_send, d_sort_requests,
+		 d_sort_keys_in, d_sort_values_in, d_sort_keys_out, d_sort_values_out, d_sort_offsets,
+		 d_sort_begin_offsets, d_sort_end_offsets, n_sort_requests);
 
  cudaError_t cu_error = cudaGetLastError();
 
@@ -149,7 +152,9 @@ cudaError_t gpu_launch_prepare_density_sorts(
 
  size_t temp_storage_bytes = sort_temp_storage_bytes;
 
- return cub::DeviceSegmentedSort::SortPairs(d_sort_temp_storage, temp_storage_bytes, d_sort_keys_in, d_sort_keys_out, d_sort_values_in, d_sort_values_out, n_sort_entries, n_sort_requests, d_sort_offsets, d_sort_offsets + 1, stream);
+ return cub::DeviceSegmentedSort::SortPairs(d_sort_temp_storage, temp_storage_bytes, d_sort_keys_in,
+		 d_sort_keys_out, d_sort_values_in, d_sort_values_out, n_sort_entries, n_sort_requests,
+		 d_sort_begin_offsets, d_sort_end_offsets, stream);
 }
 
 void gpu_launch_prepare_density_target_ranges(

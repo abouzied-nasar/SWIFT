@@ -53,7 +53,8 @@ cudaError_t gpu_launch_prepare_density_sorts(
     const struct gpu_sort_request* __restrict__ d_sort_requests,
     float* __restrict__ d_sort_keys_in, float* __restrict__ d_sort_keys_out,
     int* __restrict__ d_sort_values_in, int* __restrict__ d_sort_values_out,
-    int* __restrict__ d_sort_offsets, void* d_sort_temp_storage,
+    int* __restrict__ d_sort_offsets, int *__restrict__ d_sort_begin_offsets,
+	 int *__restrict__ d_sort_end_offsets, void* d_sort_temp_storage,
     const size_t sort_temp_storage_bytes, const size_t n_sort_entries,
     const int n_sort_requests, cudaStream_t stream);
 
