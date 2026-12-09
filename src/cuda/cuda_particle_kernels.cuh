@@ -2609,6 +2609,8 @@ __device__ __forceinline__ void neighbour_interactions_force(
   const int source_first = s_tb_min_ngb_tb[0].x;
   const int source_end = s_tb_min_ngb_tb[0].y;
 
+  __syncthreads();
+
   /* Number of source tiles required by this CUDA block */
   const int numTiles = (source_end - source_first + GPU_THREAD_BLOCK_SIZE - 1) / GPU_THREAD_BLOCK_SIZE;
 
