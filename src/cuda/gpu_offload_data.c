@@ -202,14 +202,6 @@ void gpu_data_buffers_init(struct gpu_offload_data *buf, const struct gpu_global
     cu_error = cudaMalloc((void **)&buf->gpu_md.d_density_sort_offsets, sort_offset_capacity * sizeof(int));
     if (cu_error != cudaSuccess)
       error("Failed to allocate density segmented sort offsets: CUDA error '%s' bytes=%zu", cudaGetErrorString(cu_error), sort_offset_capacity * sizeof(int));
-    /* Allocate separate begin and end offsets for CUB sorting */
-    cu_error = cudaMalloc((void **)&buf->gpu_md.d_density_sort_begin_offsets, sort_request_capacity * sizeof(int));
-    if (cu_error != cudaSuccess)
-      error("Failed to allocate density segmented sort begin offsets: CUDA error '%s' bytes=%zu", cudaGetErrorString(cu_error), sort_request_capacity * sizeof(int));
-
-    cu_error = cudaMalloc((void **)&buf->gpu_md.d_density_sort_end_offsets, sort_request_capacity * sizeof(int));
-    if (cu_error != cudaSuccess)
-      error("Failed to allocate density segmented sort end offsets: CUDA error '%s' bytes=%zu", cudaGetErrorString(cu_error), sort_request_capacity * sizeof(int));
   }
 
   /* Allocate device memory for compact directional sort requests */
