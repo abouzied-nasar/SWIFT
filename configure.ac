@@ -996,7 +996,7 @@ AC_ARG_ENABLE([gpu-debug],
 
 AC_ARG_WITH([cuda-arch],
    [AS_HELP_STRING([--with-cuda-arch=<sm_XX>],
-      [Which architecture to compile cuda device code for. default: native.]
+      [Which architecture(s) to compile cuda device code for. Accepts multiple args (e.g. "sm_90,sm_120"). default: native.]
    )],
    [with_cuda_arch="$withval"],
    [with_cuda_arch="native"]
@@ -1050,20 +1050,34 @@ if test "x$with_cuda" != "xno"; then
       # Add optimization flags. We have to do this here because nvcc doesn't
       # have something like --no-use_fast_math.
       NVCC_FLAGS="$NVCC_FLAGS"" --use_fast_math --extra-device-vectorization -O3"
-      if test "x$with_gpu_debug" == "xno"; then
-        # Add link time optimization if we're not using debug flags.
-        # Can't have -G and -lto simultaneously, that's a nvcc fatal error.
-        # Again because nvcc doesn't have something like --no-lto.
-        NVCC_FLAGS="$NVCC_FLAGS"" --lto"
-      fi
     fi
-
     # add debug symbols?
     if test "x$with_gpu_debug" != "xno"; then
       NVCC_FLAGS="$NVCC_FLAGS"" -g -G --ftz=true"
     fi
+    # Set the CUDA architecture(s) to compile for.
+    # If none are specified, use the native architecture.
+    if test "$with_cuda_arch" = "native"; then
+      NVCC_FLAGS="$NVCC_FLAGS -arch=native"
 
-    NVCC_FLAGS="$NVCC_FLAGS"" -arch=${with_cuda_arch}"
+      # Add link time optimization if we're not using debug flags.
+      # Can't have -G and -lto simultaneously, that's a nvcc fatal error.
+      # Again because nvcc doesn't have something like --no-lto.
+      if test "$enable_opt" = "yes" && test "x$with_gpu_debug" = "xno"; then
+        NVCC_FLAGS="$NVCC_FLAGS --lto"
+      fi
+    else
+      # Generate device code for each requested architecture.
+      for arch in $(echo "$with_cuda_arch" | tr ',' ' '); do
+        NVCC_FLAGS="$NVCC_FLAGS -gencode arch=compute_${arch#sm_},code=$arch"
+
+        # Generate architecture-specific LTO intermediate code when enabled.
+        # Explicit -gencode targets cannot be combined with --lto.
+        if test "$enable_opt" = "yes" && test "x$with_gpu_debug" = "xno"; then
+          NVCC_FLAGS="$NVCC_FLAGS -gencode arch=compute_${arch#sm_},code=lto_${arch#sm_}"
+        fi
+      done
+    fi
   fi
 fi
 
