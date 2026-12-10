@@ -834,7 +834,7 @@ __attribute__((always_inline)) INLINE static void pack_cell_particles_in_unique_
           leaf_id, sid);
 #endif
 
-    const int pack_cpu_sort = task_subtype != task_subtype_gpu_density;
+    const int pack_cpu_sort = 0;
     const struct sort_entry *sort_i =
         pack_cpu_sort ? cell_get_hydro_sorts(cii, sid) : NULL;
     const struct sort_entry *sort_j =
@@ -1109,7 +1109,7 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
   /* Copy the directional sort entries required by pair computations. Do this only if we
    * have packed at least 1 pair task. If all tasks packed are selfs then sort_entries_packed
    * will be zero */
-  if (task_subtype != task_subtype_gpu_density && md->n_sort_entries_packed > 0) {
+  if (0 && md->n_sort_entries_packed > 0) {
 
     cu_error = cudaMemcpyAsync(
         &buf->gpu_md.d_sort_entries[0],
@@ -1291,14 +1291,33 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
 
       /*"Once more unto the breach dear friends, once more!"
        *Issue instruction to launch GPU computations*/
-      gpu_launch_gradient(buf->d_parts_send_g, buf->d_parts_recv_g, d_a, d_H,
-          n_blocks, gpu_md->d_cell_i_j_start_end,
-          gpu_md->d_block_leaf_id, gpu_md->d_sort_entries,
-          gpu_md->d_leaf_sort_metadata, space_dim, stream[0], tester_param);
+    /* Build fresh directional sorts for the packed gradient cells */
+    cu_error = gpu_launch_prepare_gradient_sorts(buf->d_parts_send_g, gpu_md->d_sort_requests,
+        gpu_md->d_density_sort_keys_in, gpu_md->d_density_sort_keys_out, gpu_md->d_density_sort_values_in,
+        gpu_md->d_density_sort_values_out, gpu_md->d_density_sort_offsets, gpu_md->d_density_sort_begin_offsets,
+        gpu_md->d_density_sort_end_offsets, gpu_md->d_density_sort_temp_storage,
+        gpu_md->density_sort_temp_storage_bytes, md->n_sort_entries_packed, gpu_md->n_sort_requests, stream[0]);
+    
+    if (cu_error != cudaSuccess)
+      error("CUDA gradient segmented sort failed: %s", cudaGetErrorString(cu_error));
+    
+    gpu_launch_prepare_density_target_ranges(gpu_md->d_density_sort_keys_out, gpu_md->d_leaf_sort_metadata,
+        leaves_packed, stream[0]);
+    gpu_launch_pack_density_sort_entries(gpu_md->d_density_sort_keys_out, gpu_md->d_density_sort_values_out,
+        gpu_md->d_sort_entries, md->n_sort_entries_packed, stream[0]);
+    cu_error = cudaGetLastError();
 
-      /*"The wheel is come full circle; I am here"
-       *  Results are ready to copy back to CPU BUFFERS */
-      cu_error =
+    if (cu_error != cudaSuccess)
+      error("CUDA gradient sort entry packing failed: %s", cudaGetErrorString(cu_error));
+
+    gpu_launch_gradient(buf->d_parts_send_g, buf->d_parts_recv_g, d_a, d_H,
+        n_blocks, gpu_md->d_cell_i_j_start_end,
+        gpu_md->d_block_leaf_id, gpu_md->d_sort_entries,
+        gpu_md->d_leaf_sort_metadata, space_dim, stream[0], tester_param);
+
+    /*"The wheel is come full circle; I am here"
+     *  Results are ready to copy back to CPU BUFFERS */
+    cu_error =
           cudaMemcpyAsync(&buf->parts_recv_g[0],
                           &buf->d_parts_recv_g[0],
                           md->count_parts_unique * sizeof(struct gpu_part_recv_g),
@@ -1339,6 +1358,22 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
 
     /*"Once more unto the breach dear friends, once more!"
      *Issue instruction to launch GPU computations*/
+    /* Build fresh directional sorts for the packed force cells */
+    cu_error = gpu_launch_prepare_force_sorts(buf->d_parts_send_f, gpu_md->d_sort_requests,
+        gpu_md->d_density_sort_keys_in, gpu_md->d_density_sort_keys_out, gpu_md->d_density_sort_values_in,
+        gpu_md->d_density_sort_values_out, gpu_md->d_density_sort_offsets, gpu_md->d_density_sort_begin_offsets,
+        gpu_md->d_density_sort_end_offsets, gpu_md->d_density_sort_temp_storage,
+        gpu_md->density_sort_temp_storage_bytes, md->n_sort_entries_packed, gpu_md->n_sort_requests, stream[0]);
+    if (cu_error != cudaSuccess)
+      error("CUDA force segmented sort failed: %s", cudaGetErrorString(cu_error));
+    gpu_launch_prepare_density_target_ranges(gpu_md->d_density_sort_keys_out, gpu_md->d_leaf_sort_metadata,
+        leaves_packed, stream[0]);
+    gpu_launch_pack_density_sort_entries(gpu_md->d_density_sort_keys_out, gpu_md->d_density_sort_values_out,
+        gpu_md->d_sort_entries, md->n_sort_entries_packed, stream[0]);
+    cu_error = cudaGetLastError();
+    if (cu_error != cudaSuccess)
+      error("CUDA force sort entry packing failed: %s", cudaGetErrorString(cu_error));
+
     gpu_launch_force(buf->d_parts_send_f, buf->d_parts_recv_f, d_a, d_H,
         n_blocks, gpu_md->d_cell_i_j_start_end,
         gpu_md->d_block_leaf_id, gpu_md->d_sort_entries,
@@ -1715,8 +1750,7 @@ __attribute__((always_inline)) INLINE static void runner_gpu_pack_and_launch(
           t->subtype == task_subtype_gpu_force)) {
         /*Calculate how far ci can see into cj and vice-versa */
         gpu_get_sorted_pair_reaches(cii, cjj, t->subtype, &range);
-        if (t->subtype != task_subtype_gpu_density)
-          range = gpu_get_sorted_pair_range(cii, cjj, md, md->n_leaves_packed, range);
+        /* Fresh GPU sorts are generated after packing, so use full conservative target ranges here */
       }
 
       /*How many cuda blocks do we need for the larger (conservative) pruned target range?*/

@@ -43,6 +43,10 @@ extern "C" {
 
 #define GPU_DENSITY_SMALL_SORT_SIZE 128
 
+#ifdef __cplusplus
+}
+#endif
+
 /**
  * @brief Generate density directional sort keys, values and segment offsets
  *
@@ -53,8 +57,9 @@ extern "C" {
  * @param d_sort_offsets Contiguous segmented sort boundaries
  * @param n_sort_requests Number of unique directional sort requests
  */
-__global__ void cuda_kernel_prepare_density_sort_inputs(
-    const struct gpu_part_send_d *__restrict__ d_parts_send,
+template <typename PartSend>
+__global__ void cuda_kernel_prepare_directional_sort_inputs(
+    const PartSend *__restrict__ d_parts_send,
     const struct gpu_sort_request *__restrict__ d_sort_requests,
     float *__restrict__ d_sort_keys_in,
     int *__restrict__ d_sort_values_in,
@@ -89,7 +94,7 @@ __global__ void cuda_kernel_prepare_density_sort_inputs(
     if (tid < GPU_DENSITY_SMALL_SORT_SIZE) {
       if (tid < request.count) {
         const int packed_id = request.packed_start + tid;
-        const struct gpu_part_data_d part = d_parts_send[packed_id].p_data;
+        const auto part = d_parts_send[packed_id].p_data;
         const double d = part.x_y.x * gpu_runner_shift[request.sid][0] + part.x_y.y * gpu_runner_shift[request.sid][1] + part.z_h.x * gpu_runner_shift[request.sid][2];
         s_keys[tid] = (float)d;
         s_values[tid] = packed_id;
@@ -140,13 +145,17 @@ __global__ void cuda_kernel_prepare_density_sort_inputs(
 
       const int packed_id = request.packed_start + local_id;
       const int sort_position = request.sort_start + local_id;
-      const struct gpu_part_data_d part = d_parts_send[packed_id].p_data;
+      const auto part = d_parts_send[packed_id].p_data;
       const double d = part.x_y.x * gpu_runner_shift[request.sid][0] + part.x_y.y * gpu_runner_shift[request.sid][1] + part.z_h.x * gpu_runner_shift[request.sid][2];
       d_sort_keys_in[sort_position] = (float)d;
       d_sort_values_in[sort_position] = packed_id;
     }
   }
 }
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 /**
  * @brief Derive density target ranges from fresh GPU directional sort keys

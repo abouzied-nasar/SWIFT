@@ -31,12 +31,6 @@
 #include <cub/device/device_segmented_sort.cuh>
 #include <cub/device/device_scan.cuh>
 
-/* ifdef __cplusplus prevents name mangling. C code sees exact names
- of functions rather than mangled template names produced by C++ */
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /* Required header files */
 #include "cuda_config.h"
 #include "cuda_particle_kernels.cuh"
@@ -47,6 +41,10 @@ extern "C" {
 /* #include <cuda_device_runtime_api.h> */
 /* #include <cuda_profiler_api.h> */
 /* #include <cuda_runtime.h> */
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 cudaError_t gpu_launch_scan_density_block_counts(
  const int *__restrict__ d_leaf_block_counts,
@@ -130,8 +128,13 @@ cudaError_t gpu_density_segmented_sort_query(
 
 }
 
-cudaError_t gpu_launch_prepare_density_sorts(
- const struct gpu_part_send_d *__restrict__ d_parts_send,
+#ifdef __cplusplus
+}
+#endif
+
+template <typename PartSend>
+static cudaError_t gpu_launch_prepare_directional_sorts_impl(
+ const PartSend *__restrict__ d_parts_send,
  const struct gpu_sort_request *__restrict__ d_sort_requests,
  float *__restrict__ d_sort_keys_in, float *__restrict__ d_sort_keys_out,
  int *__restrict__ d_sort_values_in, int *__restrict__ d_sort_values_out,
@@ -142,7 +145,7 @@ cudaError_t gpu_launch_prepare_density_sorts(
 
  if (n_sort_requests == 0) return cudaSuccess;
 
- cuda_kernel_prepare_density_sort_inputs<<<n_sort_requests, 128, 0, stream>>>(d_parts_send, d_sort_requests,
+ cuda_kernel_prepare_directional_sort_inputs<<<n_sort_requests, 128, 0, stream>>>(d_parts_send, d_sort_requests,
 		 d_sort_keys_in, d_sort_values_in, d_sort_keys_out, d_sort_values_out, d_sort_offsets,
 		 d_sort_begin_offsets, d_sort_end_offsets, n_sort_requests);
 
@@ -156,6 +159,23 @@ cudaError_t gpu_launch_prepare_density_sorts(
 		 d_sort_keys_out, d_sort_values_in, d_sort_values_out, n_sort_entries, n_sort_requests,
 		 d_sort_begin_offsets, d_sort_end_offsets, stream);
 }
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+cudaError_t gpu_launch_prepare_density_sorts(const struct gpu_part_send_d *d_parts_send, const struct gpu_sort_request *d_sort_requests, float *d_sort_keys_in, float *d_sort_keys_out, int *d_sort_values_in, int *d_sort_values_out, int *d_sort_offsets, int *d_sort_begin_offsets, int *d_sort_end_offsets, void *d_sort_temp_storage, const size_t sort_temp_storage_bytes, const size_t n_sort_entries, const int n_sort_requests, cudaStream_t stream) {
+  return gpu_launch_prepare_directional_sorts_impl(d_parts_send, d_sort_requests, d_sort_keys_in, d_sort_keys_out, d_sort_values_in, d_sort_values_out, d_sort_offsets, d_sort_begin_offsets, d_sort_end_offsets, d_sort_temp_storage, sort_temp_storage_bytes, n_sort_entries, n_sort_requests, stream);
+}
+
+cudaError_t gpu_launch_prepare_gradient_sorts(const struct gpu_part_send_g *d_parts_send, const struct gpu_sort_request *d_sort_requests, float *d_sort_keys_in, float *d_sort_keys_out, int *d_sort_values_in, int *d_sort_values_out, int *d_sort_offsets, int *d_sort_begin_offsets, int *d_sort_end_offsets, void *d_sort_temp_storage, const size_t sort_temp_storage_bytes, const size_t n_sort_entries, const int n_sort_requests, cudaStream_t stream) {
+  return gpu_launch_prepare_directional_sorts_impl(d_parts_send, d_sort_requests, d_sort_keys_in, d_sort_keys_out, d_sort_values_in, d_sort_values_out, d_sort_offsets, d_sort_begin_offsets, d_sort_end_offsets, d_sort_temp_storage, sort_temp_storage_bytes, n_sort_entries, n_sort_requests, stream);
+}
+
+cudaError_t gpu_launch_prepare_force_sorts(const struct gpu_part_send_f *d_parts_send, const struct gpu_sort_request *d_sort_requests, float *d_sort_keys_in, float *d_sort_keys_out, int *d_sort_values_in, int *d_sort_values_out, int *d_sort_offsets, int *d_sort_begin_offsets, int *d_sort_end_offsets, void *d_sort_temp_storage, const size_t sort_temp_storage_bytes, const size_t n_sort_entries, const int n_sort_requests, cudaStream_t stream) {
+  return gpu_launch_prepare_directional_sorts_impl(d_parts_send, d_sort_requests, d_sort_keys_in, d_sort_keys_out, d_sort_values_in, d_sort_values_out, d_sort_offsets, d_sort_begin_offsets, d_sort_end_offsets, d_sort_temp_storage, sort_temp_storage_bytes, n_sort_entries, n_sort_requests, stream);
+}
+
 
 void gpu_launch_prepare_density_target_ranges(
  const float *__restrict__ d_sort_keys,

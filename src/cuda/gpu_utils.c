@@ -156,7 +156,7 @@ void gpu_init_thread(struct engine *e, const int cpuid) {
   const double density_segmented_sort_temp_bytes_per_entry = 2 * density_segmented_sort_bytes_per_entry;
   /* Memory required per CUDA block launched including worst-case directional sort storage */
   const double mem_req_CUDA_block = 3 * sizeof(int4) + 2 * GPU_THREAD_BLOCK_SIZE * (3 * existing_sort_bytes_per_entry
-      + density_segmented_sort_bytes_per_entry + density_segmented_sort_temp_bytes_per_entry);
+      + 3 * density_segmented_sort_bytes_per_entry + 3 * density_segmented_sort_temp_bytes_per_entry);
 
   /* Now we need to figure out how much memory to assign to what */
   /* We need one instance of block_ID per GPU_THREAD_BLOCK_SIZE particles */
