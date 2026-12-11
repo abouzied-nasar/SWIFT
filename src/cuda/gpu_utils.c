@@ -124,7 +124,7 @@ void gpu_init_thread(struct engine *e, const int cpuid) {
   else
 	  safe_free_mem =  free_mem * 90 / 100;
 
-  size_t free_mem_per_thread =  (safe_free_mem + e->nr_threads - 1)/e->nr_threads;
+  size_t free_mem_per_thread = safe_free_mem / e->nr_threads;
   if (cpuid == 0 && engine_rank == 0) {
     message("   safe to use free mem:       %.3g GB",
               ((double)safe_free_mem) / (1024. * 1024. * 1024.));
@@ -132,36 +132,34 @@ void gpu_init_thread(struct engine *e, const int cpuid) {
                 ((double)free_mem_per_thread) / (1024. * 1024. * 1024.));
   }
 
-  /*Get sizes of all the structs containing particle data*/
-  size_t mem_send_d = sizeof(struct gpu_part_data_d);
-  size_t mem_send_g = sizeof(struct gpu_part_data_g);
-  size_t mem_send_f = sizeof(struct gpu_part_data_f);
-  size_t mem_recv_d = sizeof(struct gpu_part_recv_d);
-  size_t mem_recv_g = sizeof(struct gpu_part_recv_g);
-  size_t mem_recv_f = sizeof(struct gpu_part_recv_f);
-
-  /* Reserve fixed per-runner GPU allocations before sizing variable buffers
-   * These allocations scale with leaf_buffer_size, not the particle count */
+  /* runner_main_cuda allocates density, gradient and force buffers for each
+   * runner using the same global buffer capacities */
+  const size_t stage_count = 3;
   const size_t leaf_capacity = gpu_pack_params->leaf_buffer_size;
-  const size_t fixed_gpu_bytes = leaf_capacity * (
+
+  /* Device allocations per stage that do not depend on calculated capacities */
+  const size_t fixed_bytes_per_stage = leaf_capacity * (
       sizeof(struct gpu_leaf_sort_metadata) +
-      2 * 4 * sizeof(int) +
+      2 * sizeof(struct gpu_direction_job) +
       sizeof(struct gpu_target_pruning_reach) +
       3 * sizeof(int)) + 2 * sizeof(int);
+  const size_t fixed_gpu_bytes = stage_count * fixed_bytes_per_stage;
   if (fixed_gpu_bytes >= free_mem_per_thread)
-    error("Insufficient GPU memory for per-runner leaf metadata");
+    error("Insufficient GPU memory for fixed per-runner GPU metadata");
   free_mem_per_thread -= fixed_gpu_bytes;
 
-  /* Total mem required per thread per particle */
-  double mem_req_part = mem_send_d + mem_send_g + mem_send_f
-		  + mem_recv_d + mem_recv_g + mem_recv_f;
+  /* All three particle send and receive arrays are allocated separately */
+  const double mem_req_part = sizeof(struct gpu_part_send_d) + sizeof(struct gpu_part_recv_d) +
+      sizeof(struct gpu_part_send_g) + sizeof(struct gpu_part_recv_g) +
+      sizeof(struct gpu_part_send_f) + sizeof(struct gpu_part_recv_f);
 
-  /* Memory required per leaf computation launched */
-  double mem_req_leaf_computation = sizeof(int4);
+  /* One cell range and one block mapping per stage */
+  const double mem_req_leaf_computation = stage_count * sizeof(int4);
 
-  /* Memory required per CUDA block launched including the worst-case
-    *directional sort storage associated with that block */
-  double mem_req_CUDA_block = sizeof(int4) + 2 * GPU_THREAD_BLOCK_SIZE * sizeof(struct gpu_sort_entry);
+  /* Each stage has a block map and a directional sort buffer of
+   * 2 * block_count * GPU_THREAD_BLOCK_SIZE entries */
+  const double mem_req_CUDA_block = stage_count * (sizeof(int4) +
+      2 * GPU_THREAD_BLOCK_SIZE * sizeof(struct gpu_sort_entry));
 
   /* Now we need to figure out how much memory to assign to what */
   /* We need one instance of block_ID per GPU_THREAD_BLOCK_SIZE particles */
@@ -198,7 +196,7 @@ void gpu_init_thread(struct engine *e, const int cpuid) {
    * what we can store as an int */
   /* TODO: part_buffer_size is currently read in from yml. For now over-write it here
    * but come back and make it so that we no longer read it in. */
-  long buf_size_avail = (long)fraction_of_memory_for_parts/(long)mem_req_part;
+  long buf_size_avail = (long)(fraction_of_memory_for_parts / mem_req_part);
   /*NOTE: part_buffer_size is a global parameter (one value for all threads) so only do this check once */
   if(buf_size_avail < gpu_pack_params->part_buffer_size && cpuid == 0)
 	  error("Only %.4gGB memory available on GPU per thread -> This fits %ld particles in buffer per thread but "
@@ -208,8 +206,16 @@ void gpu_init_thread(struct engine *e, const int cpuid) {
   /* Now assign the sizes we calculate */
   if(cpuid == 0){
     gpu_pack_params->part_buffer_size = buf_size_avail;
-    gpu_pack_params->cell_start_end_buffer_size = (int)fraction_of_memory_for_cell_md/(int)mem_req_leaf_computation;
-    gpu_pack_params->cuda_blockid_buffer_size = (int)fraction_of_memory_for_blockid/(int)mem_req_CUDA_block;
+    gpu_pack_params->cell_start_end_buffer_size = (int)(fraction_of_memory_for_cell_md / mem_req_leaf_computation);
+    gpu_pack_params->cuda_blockid_buffer_size = (int)(fraction_of_memory_for_blockid / mem_req_CUDA_block);
+    /* Verify the total device allocations for all three stages */
+    const double required_gpu_bytes = (double)fixed_gpu_bytes +
+        (double)gpu_pack_params->part_buffer_size * mem_req_part +
+        (double)gpu_pack_params->cell_start_end_buffer_size * mem_req_leaf_computation +
+        (double)gpu_pack_params->cuda_blockid_buffer_size * mem_req_CUDA_block;
+    if (required_gpu_bytes > (double)(safe_free_mem / e->nr_threads))
+      error("GPU buffer capacities exceed per-runner memory budget");
+
     /* This is a check for over-spill (in case the sizes are bigger than what we can store as an int) */
     if(gpu_pack_params->part_buffer_size <=0 ||
             gpu_pack_params->cell_start_end_buffer_size <=0 ||

@@ -67,10 +67,18 @@ void gpu_data_buffers_init(struct gpu_offload_data *buf,
   /* Now allocate memory for Buffer and GPU particle arrays */
   cu_error = cudaMalloc((void **)&buf->d_parts_send_d,
                         part_buffer_size * send_struct_size);
-  swift_assert(cu_error == cudaSuccess);
+//  swift_assert(cu_error == cudaSuccess);
+  if (cu_error != cudaSuccess)
+    error("CUDA particle send allocation failed: %s, requested %.3f GB",
+          cudaGetErrorString(cu_error),
+          (double)(part_buffer_size * send_struct_size) / (1024. * 1024. * 1024.));
 
   cu_error = cudaMalloc((void **)&buf->d_parts_recv_d,
                         part_buffer_size * recv_struct_size);
+  if (cu_error != cudaSuccess)
+    error("CUDA particle send allocation failed: %s, requested %.3f GB",
+          cudaGetErrorString(cu_error),
+          (double)(part_buffer_size * send_struct_size) / (1024. * 1024. * 1024.));
   swift_assert(cu_error == cudaSuccess);
 
   cu_error = cudaMallocHost((void **)&buf->parts_send_d,
@@ -147,6 +155,10 @@ void gpu_data_buffers_init(struct gpu_offload_data *buf,
   cu_error = cudaMallocHost((void **)&buf->gpu_md.target_reaches, leaf_capacity * sizeof(struct gpu_target_pruning_reach));
   swift_assert(cu_error == cudaSuccess);
   cu_error = cudaMalloc((void **)&buf->gpu_md.d_target_reaches, leaf_capacity * sizeof(struct gpu_target_pruning_reach));
+  if (cu_error != cudaSuccess)
+    error("CUDA self-block allocation failed: %s, requested %.3f MB",
+          cudaGetErrorString(cu_error),
+          (double)(leaf_capacity * sizeof(int)) / (1024. * 1024.));
   swift_assert(cu_error == cudaSuccess);
   cu_error = cudaMallocHost((void **)&buf->gpu_md.leaf_corner_flags, leaf_capacity * sizeof(int));
   swift_assert(cu_error == cudaSuccess);
@@ -174,6 +186,10 @@ void gpu_data_buffers_init(struct gpu_offload_data *buf,
   cu_error = cudaMalloc(
       (void **)&buf->gpu_md.d_sort_entries,
       sort_buffer_size * sizeof(struct gpu_sort_entry));
+  if (cu_error != cudaSuccess)
+    error("CUDA leaf sort metadata allocation failed: %s, requested %.3f MB",
+          cudaGetErrorString(cu_error),
+          (double)(params->leaf_buffer_size * sizeof(struct gpu_leaf_sort_metadata)) / (1024. * 1024.));
   swift_assert(cu_error == cudaSuccess);
 
   /* Allocate device memory for the sort metadata of each leaf computation */
@@ -181,7 +197,11 @@ void gpu_data_buffers_init(struct gpu_offload_data *buf,
       (void **)&buf->gpu_md.d_leaf_sort_metadata,
       params->leaf_buffer_size *
           sizeof(struct gpu_leaf_sort_metadata));
-  swift_assert(cu_error == cudaSuccess);
+//  swift_assert(cu_error == cudaSuccess);
+  if (cu_error != cudaSuccess)
+    error("CUDA leaf sort metadata allocation failed: %s, requested %.3f MB",
+          cudaGetErrorString(cu_error),
+          (double)(params->leaf_buffer_size * sizeof(struct gpu_leaf_sort_metadata)) / (1024. * 1024.));
 
 }
 
