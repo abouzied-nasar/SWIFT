@@ -661,7 +661,6 @@ __attribute__((always_inline)) INLINE static void pack_cell_particles_in_unique_
           leaf_id, sid);
 #endif
 
-    /*Where do they start and end in the buffers?*/
     const int ci_sort_start = md->n_sort_entries_packed;
     const int cj_sort_start = ci_sort_start + cii_count;
 
@@ -896,7 +895,7 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
           (const struct gpu_direction_projection_job *)gpu_md->d_direction_jobs,
           direction_job_count, gpu_md->d_sort_entries, stream[0]);
       if (cu_error != cudaSuccess) error("CUDA density projection failed: %s", cudaGetErrorString(cu_error));
-      cu_error = gpu_launch_direction_sort(gpu_md->d_sort_entries,
+      cu_error = gpu_launch_direction_sort(gpu_md->d_sort_entries, gpu_md->d_sort_scratch,
           (const struct gpu_direction_projection_job *)gpu_md->d_direction_jobs,
           direction_job_count, stream[0]);
       if (cu_error != cudaSuccess) error("CUDA density sorting failed: %s", cudaGetErrorString(cu_error));
@@ -969,7 +968,7 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
           (const struct gpu_direction_projection_job *)gpu_md->d_direction_jobs,
           direction_job_count, gpu_md->d_sort_entries, stream[0]);
       if (cu_error != cudaSuccess) error("CUDA gradient projection failed: %s", cudaGetErrorString(cu_error));
-      cu_error = gpu_launch_direction_sort(gpu_md->d_sort_entries,
+      cu_error = gpu_launch_direction_sort(gpu_md->d_sort_entries, gpu_md->d_sort_scratch,
           (const struct gpu_direction_projection_job *)gpu_md->d_direction_jobs,
           direction_job_count, stream[0]);
       if (cu_error != cudaSuccess) error("CUDA gradient sorting failed: %s", cudaGetErrorString(cu_error));
@@ -1044,7 +1043,7 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
           (const struct gpu_direction_projection_job *)gpu_md->d_direction_jobs,
           direction_job_count, gpu_md->d_sort_entries, stream[0]);
       if (cu_error != cudaSuccess) error("CUDA force projection failed: %s", cudaGetErrorString(cu_error));
-      cu_error = gpu_launch_direction_sort(gpu_md->d_sort_entries,
+      cu_error = gpu_launch_direction_sort(gpu_md->d_sort_entries, gpu_md->d_sort_scratch,
           (const struct gpu_direction_projection_job *)gpu_md->d_direction_jobs,
           direction_job_count, stream[0]);
       if (cu_error != cudaSuccess) error("CUDA force sorting failed: %s", cudaGetErrorString(cu_error));

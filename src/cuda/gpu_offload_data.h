@@ -112,6 +112,8 @@ struct gpu_offload_data {
     struct gpu_sort_entry *sort_entries;
     /* Device copy of the compact directional sort entries */
     struct gpu_sort_entry *d_sort_entries;
+    /* Per-stage scratch for cooperative directional partitioning */
+    struct gpu_sort_entry *d_sort_scratch;
     /* Per-runner deduplicated cell-direction jobs */
     struct gpu_direction_job *direction_jobs;
     struct gpu_direction_job *d_direction_jobs;

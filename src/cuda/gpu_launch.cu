@@ -236,20 +236,22 @@ extern "C" cudaError_t gpu_launch_direction_projections_force(const struct gpu_p
   return cudaGetLastError();
 }
 
-/* Each CUDA block owns a distinct cell-direction sort and uses one thread for in-place quicksort */
+/* One cooperative CUDA block per unique cell-direction job */
 __global__ void gpu_sort_direction_jobs(struct gpu_sort_entry *entries,
-    const struct gpu_direction_projection_job *jobs, const int job_count) {
+    struct gpu_sort_entry *scratch, const struct gpu_direction_projection_job *jobs, const int job_count) {
   const int job_id = blockIdx.x;
-  if (job_id >= job_count || threadIdx.x != 0) return;
+  if (job_id >= job_count) return;
   const struct gpu_direction_projection_job job = jobs[job_id];
-  if (job.particle_count > 1) gpu_direction_quicksort(entries + job.sort_start, 0, job.particle_count - 1);
+  if (job.particle_count > 1)
+    gpu_direction_cooperative_quicksort(entries + job.sort_start, scratch + job.sort_start, job.particle_count);
 }
 
-/* Launch after projection generation in the same stream to preserve ordering */
+/* Sorting is ordered after projection generation on the same stream */
 extern "C" cudaError_t gpu_launch_direction_sort(struct gpu_sort_entry *entries,
-    const struct gpu_direction_projection_job *jobs, const int job_count, cudaStream_t stream) {
+    struct gpu_sort_entry *scratch, const struct gpu_direction_projection_job *jobs,
+    const int job_count, cudaStream_t stream) {
   if (job_count <= 0) return cudaSuccess;
-  gpu_sort_direction_jobs<<<job_count, 1, 0, stream>>>(entries, jobs, job_count);
+  gpu_sort_direction_jobs<<<job_count, 128, 0, stream>>>(entries, scratch, jobs, job_count);
   return cudaGetLastError();
 }
 

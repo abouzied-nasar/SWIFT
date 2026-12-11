@@ -159,7 +159,7 @@ void gpu_init_thread(struct engine *e, const int cpuid) {
   /* Each stage has a block map and a directional sort buffer of
    * 2 * block_count * GPU_THREAD_BLOCK_SIZE entries */
   const double mem_req_CUDA_block = stage_count * (sizeof(int4) +
-      2 * GPU_THREAD_BLOCK_SIZE * sizeof(struct gpu_sort_entry));
+      4 * GPU_THREAD_BLOCK_SIZE * sizeof(struct gpu_sort_entry));
 
   /* Now we need to figure out how much memory to assign to what */
   /* We need one instance of block_ID per GPU_THREAD_BLOCK_SIZE particles */

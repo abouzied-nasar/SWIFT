@@ -41,7 +41,8 @@ cudaError_t gpu_launch_target_pruning(const struct gpu_sort_entry *entries,
     int leaf_count, int *leaf_block_counts, cudaStream_t stream);
 
 cudaError_t gpu_launch_direction_sort(struct gpu_sort_entry *entries,
-    const struct gpu_direction_projection_job *jobs, int job_count, cudaStream_t stream);
+    struct gpu_sort_entry *scratch, const struct gpu_direction_projection_job *jobs,
+    int job_count, cudaStream_t stream);
 
 cudaError_t gpu_launch_direction_projections_density(const struct gpu_part_send_d *parts,
     const struct gpu_direction_projection_job *jobs, int job_count, struct gpu_sort_entry *entries, cudaStream_t stream);
