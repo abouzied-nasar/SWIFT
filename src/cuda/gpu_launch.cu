@@ -31,6 +31,7 @@
 /* Needs to be here as it has templates and can't have C linkage */
 #include "gpu_direction_projection.cuh"
 #include "gpu_direction_sort.cuh"
+#include "gpu_target_pruning.cuh"
 
 /* ifdef __cplusplus prevents name mangling. C code sees exact names
  of functions rather than mangled template names produced by C++ */
@@ -248,5 +249,16 @@ extern "C" cudaError_t gpu_launch_direction_sort(struct gpu_sort_entry *entries,
     const struct gpu_direction_projection_job *jobs, const int job_count, cudaStream_t stream) {
   if (job_count <= 0) return cudaSuccess;
   gpu_sort_direction_jobs<<<job_count, 1, 0, stream>>>(entries, jobs, job_count);
+  return cudaGetLastError();
+}
+
+/* Calculate pair target ranges on the GPU after sorting in the same stream */
+extern "C" cudaError_t gpu_launch_target_pruning(const struct gpu_sort_entry *entries,
+    struct gpu_leaf_sort_metadata *leaf_sorts, const struct gpu_target_pruning_reach *reaches,
+    int leaf_count, int *leaf_block_counts, cudaStream_t stream) {
+  if (leaf_count <= 0) return cudaSuccess;
+  const int threads = 128;
+  gpu_prune_pair_targets<<<(leaf_count + threads - 1) / threads, threads, 0, stream>>>(
+      entries, leaf_sorts, reaches, leaf_count, GPU_THREAD_BLOCK_SIZE, leaf_block_counts);
   return cudaGetLastError();
 }

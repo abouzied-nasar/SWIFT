@@ -30,6 +30,11 @@ extern "C" {
 /* Device job descriptors are defined in gpu_direction_projection.cuh */
 struct gpu_direction_projection_job;
 
+struct gpu_target_pruning_reach;
+cudaError_t gpu_launch_target_pruning(const struct gpu_sort_entry *entries,
+    struct gpu_leaf_sort_metadata *leaf_sorts, const struct gpu_target_pruning_reach *reaches,
+    int leaf_count, int *leaf_block_counts, cudaStream_t stream);
+
 cudaError_t gpu_launch_direction_sort(struct gpu_sort_entry *entries,
     const struct gpu_direction_projection_job *jobs, int job_count, cudaStream_t stream);
 
