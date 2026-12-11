@@ -3,35 +3,45 @@
 
 #include "gpu_sort_structs.h"
 
-/* Construct compact block mappings in leaf order
- * Self leaves retain their conservative block count supplied by packing
- * Pair leaves use only the pruned target count */
+/* Initialise the compact schedule in the same stream as the pruning kernels */
+__global__ void gpu_reset_block_schedule(int *total_blocks, int *overflow) {
+  if (blockIdx.x == 0 && threadIdx.x == 0) {
+    *total_blocks = 0;
+    *overflow = 0;
+  }
+}
+
+/* Schedule independent leaves in parallel, then write their block mappings
+ * The atomic reservation guarantees non-overlapping ranges without a scan
+ * Leaf ordering is not required: mapping.y records the first block of each leaf */
 __global__ void gpu_compact_block_schedule(const int *leaf_block_counts,
     const int *leaf_corner_flags, const int *self_block_counts,
     const int leaf_count, const int capacity,
     int4 *block_leaf_id, int *total_blocks, int *overflow) {
-  if (blockIdx.x != 0 || threadIdx.x != 0) return;
-  int offset = 0;
-  for (int leaf = 0; leaf < leaf_count; leaf++) {
-    const int target_count = leaf_block_counts[leaf];
-    const int count = target_count < 0 ? self_block_counts[leaf] : target_count;
-    if (count < 0 || count > capacity - offset) {
-      *overflow = 1;
-      *total_blocks = 0;
-      return;
+  const int leaf = blockIdx.x;
+  if (leaf >= leaf_count) return;
+  __shared__ int offset;
+  __shared__ int count;
+  if (threadIdx.x == 0) {
+    const int targets = leaf_block_counts[leaf];
+    count = targets < 0 ? self_block_counts[leaf] : targets;
+    if (count < 0 || count > capacity) {
+      atomicExch(overflow, 1);
+      count = 0;
     }
-    for (int b = 0; b < count; b++) {
-      int4 mapping;
-      mapping.x = leaf;
-      mapping.y = offset;
-      mapping.z = leaf_corner_flags[leaf];
-      mapping.w = 0;
-      block_leaf_id[offset + b] = mapping;
-    }
-    offset += count;
+    offset = count > 0 ? atomicAdd(total_blocks, count) : 0;
+    if (count > capacity - offset) atomicExch(overflow, 1);
   }
-  *overflow = 0;
-  *total_blocks = offset;
+  __syncthreads();
+  if (count > capacity - offset) return;
+  for (int b = threadIdx.x; b < count; b += blockDim.x) {
+    int4 mapping;
+    mapping.x = leaf;
+    mapping.y = offset;
+    mapping.z = leaf_corner_flags[leaf];
+    mapping.w = 0;
+    block_leaf_id[offset + b] = mapping;
+  }
 }
 
 #endif

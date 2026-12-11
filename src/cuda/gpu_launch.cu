@@ -270,7 +270,10 @@ extern "C" cudaError_t gpu_launch_compact_block_schedule(const int *leaf_block_c
     int leaf_count,
     int capacity, int4 *block_leaf_id, int *total_blocks, int *overflow, cudaStream_t stream) {
   if (leaf_count <= 0) return cudaSuccess;
-  gpu_compact_block_schedule<<<1, 1, 0, stream>>>(leaf_block_counts,
+  gpu_reset_block_schedule<<<1, 1, 0, stream>>>(total_blocks, overflow);
+  cudaError_t status = cudaGetLastError();
+  if (status != cudaSuccess) return status;
+  gpu_compact_block_schedule<<<leaf_count, GPU_THREAD_BLOCK_SIZE, 0, stream>>>(leaf_block_counts,
       leaf_corner_flags, self_block_counts, leaf_count, capacity, block_leaf_id, total_blocks, overflow);
   return cudaGetLastError();
 }
