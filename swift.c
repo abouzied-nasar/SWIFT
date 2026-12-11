@@ -44,6 +44,10 @@
 #include "argparse.h"
 #include "swift.h"
 
+#ifdef WITH_KOKKOS
+#include "src/kokkos/swift_kokkos.h"
+#endif
+
 /* Engine policy flags. */
 #ifndef ENGINE_POLICY
 #define ENGINE_POLICY engine_policy_none
@@ -717,6 +721,15 @@ int main(int argc, char *argv[]) {
 
   /* Genesis 1.1: And then, there was time ! */
   clocks_set_cpufreq(cpufreq);
+
+#ifdef WITH_KOKKOS
+  if (swift_kokkos_initialize() != 0) error("Failed to initialize Kokkos.");
+  if (atexit(swift_kokkos_finalize) != 0) {
+    swift_kokkos_finalize();
+    error("Failed to register Kokkos finalization.");
+  }
+  message("Using Kokkos backend %s.", swift_kokkos_backend());
+#endif
 
   /* Are we running with gravity */
   const int with_gravity = (with_self_gravity || with_external_gravity);

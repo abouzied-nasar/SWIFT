@@ -1002,6 +1002,9 @@ AC_ARG_WITH([cuda-arch],
    [with_cuda_arch="native"]
 )
 
+# Check for the optional Kokkos backend.
+SWIFT_CHECK_KOKKOS
+
 # Check for CUDA
 have_cuda="no"
 AC_ARG_WITH([cuda],
@@ -3495,6 +3498,9 @@ AC_MSG_RESULT([
     - parallel          : $have_parallel_hdf5
    LUSTRE API enabled   : $have_lustreapi
    METIS/ParMETIS       : $have_metis / $have_parmetis
+   Kokkos enabled       : $have_kokkos
+    - backend           : $with_kokkos_backend
+    - prefix            : $with_kokkos
    CUDA enabled         : $have_cuda
     - flags             : $NVCC_FLAGS
    HIP enabled          : $have_hip
