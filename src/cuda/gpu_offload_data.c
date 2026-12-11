@@ -135,6 +135,14 @@ void gpu_data_buffers_init(struct gpu_offload_data *buf,
       sort_buffer_size * sizeof(struct gpu_sort_entry));
   swift_assert(cu_error == cudaSuccess);
 
+  /* At most two new cell-direction jobs per packed leaf */
+  cu_error = cudaMallocHost((void **)&buf->gpu_md.direction_jobs,
+      2 * params->leaf_buffer_size * sizeof(struct gpu_direction_job));
+  swift_assert(cu_error == cudaSuccess);
+  cu_error = cudaMalloc((void **)&buf->gpu_md.d_direction_jobs,
+      2 * params->leaf_buffer_size * sizeof(struct gpu_direction_job));
+  swift_assert(cu_error == cudaSuccess);
+
   /* Allocate one sort metadata entry per leaf computation */
   cu_error = cudaMallocHost(
       (void **)&buf->gpu_md.leaf_sort_metadata,
@@ -225,6 +233,11 @@ void gpu_data_buffers_free(struct gpu_offload_data *buf) {
   swift_assert(cu_error == cudaSuccess);
 
   free((void *)buf->event_end);
+
+  cu_error = cudaFreeHost(buf->gpu_md.direction_jobs);
+  swift_assert(cu_error == cudaSuccess);
+  cu_error = cudaFree(buf->gpu_md.d_direction_jobs);
+  swift_assert(cu_error == cudaSuccess);
 
   cu_error = cudaFreeHost(buf->gpu_md.sort_entries);
   swift_assert(cu_error == cudaSuccess);

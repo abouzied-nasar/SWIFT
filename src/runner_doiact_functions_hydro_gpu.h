@@ -944,6 +944,35 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
         md->params.cuda_blockid_buffer_size,
         (size_t)md->n_blocks_packed * sizeof(int4));
 
+  /* Build unique cell-direction jobs from the existing packed leaf metadata
+   * CPU target pruning still determines the current block schedule */
+  int direction_job_count = 0;
+  for (int leaf = 0; leaf < leaves_packed; leaf++) {
+    struct gpu_leaf_sort_metadata *ls = &gpu_md->leaf_sort_metadata[leaf];
+    if (ls->ci_sort_count <= 0 || ls->cj_sort_count <= 0) continue;
+    const int sid = md->leaf_sid[leaf];
+    const int unique_i = md->my_index[leaf].x;
+    const int unique_j = md->my_index[leaf].y;
+    const int packed_i = md->unique_start_end[unique_i].x;
+    const int packed_j = md->unique_start_end[unique_j].x;
+    const int starts[2] = {packed_i, packed_j};
+    const int counts[2] = {ls->ci_sort_count, ls->cj_sort_count};
+    const int offsets[2] = {ls->ci_sort_start, ls->cj_sort_start};
+    for (int side = 0; side < 2; side++) {
+      const int index = gpu_direction_job_add(gpu_md->direction_jobs, direction_job_count,
+          2 * md->params.leaf_buffer_size, starts[side], counts[side], offsets[side], sid);
+      if (index < 0) error("Unable to add GPU direction job leaf=%d side=%d", leaf, side);
+      if (side == 0) ls->ci_sort_start = gpu_md->direction_jobs[index].sort_start;
+      else ls->cj_sort_start = gpu_md->direction_jobs[index].sort_start;
+      if (index == direction_job_count) direction_job_count++;
+    }
+  }
+  if (direction_job_count > 0) {
+    cu_error = cudaMemcpyAsync(gpu_md->d_direction_jobs, gpu_md->direction_jobs,
+        direction_job_count * sizeof(struct gpu_direction_job), cudaMemcpyHostToDevice, stream[0]);
+    if (cu_error != cudaSuccess) error("CUDA direction job copy failed: %s", cudaGetErrorString(cu_error));
+  }
+
   /* Copy the sort metadata for the packed leaf computations */
   cu_error = cudaMemcpyAsync(
       &buf->gpu_md.d_leaf_sort_metadata[0],
@@ -959,27 +988,6 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
         cudaGetErrorString(cu_error),
         subtaskID_names[task_subtype], r->cpuid,
         leaves_packed, md->params.leaf_buffer_size);
-
-  /* Copy the directional sort entries required by pair computations. Do this only if we
-   * have packed at least 1 pair task. If all tasks packed are selfs then sort_entries_packed
-   * will be zero */
-  if (md->n_sort_entries_packed > 0) {
-
-    cu_error = cudaMemcpyAsync(
-        &buf->gpu_md.d_sort_entries[0],
-        &buf->gpu_md.sort_entries[0],
-        md->n_sort_entries_packed *
-            sizeof(struct gpu_sort_entry),
-        cudaMemcpyHostToDevice, stream[0]);
-
-    if (cu_error != cudaSuccess)
-      error(
-          "CUDA directional sort copy failed: CUDA error '%s' for "
-          "task_subtype %s cpuid=%d sort_entries=%d capacity=%zu",
-          cudaGetErrorString(cu_error),
-          subtaskID_names[task_subtype], r->cpuid,
-          md->n_sort_entries_packed, sort_buffer_size);
-  }
 
   /*TODO: Refactor this if at all possible*/
   if (task_subtype == task_subtype_gpu_density){
@@ -1017,6 +1025,17 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
 
     /*"Once more unto the breach dear friends, once more!"
      *Issue instruction to launch GPU computations*/
+    /* Generate and sort unique cell-direction lists after particle transfer */
+    if (direction_job_count > 0) {
+      cu_error = gpu_launch_direction_projections_density(buf->d_parts_send_d,
+          (const struct gpu_direction_projection_job *)gpu_md->d_direction_jobs,
+          direction_job_count, gpu_md->d_sort_entries, stream[0]);
+      if (cu_error != cudaSuccess) error("CUDA density projection failed: %s", cudaGetErrorString(cu_error));
+      cu_error = gpu_launch_direction_sort(gpu_md->d_sort_entries,
+          (const struct gpu_direction_projection_job *)gpu_md->d_direction_jobs,
+          direction_job_count, stream[0]);
+      if (cu_error != cudaSuccess) error("CUDA density sorting failed: %s", cudaGetErrorString(cu_error));
+    }
     gpu_launch_density(buf->d_parts_send_d, buf->d_parts_recv_d, d_a, d_H,
         n_blocks, gpu_md->d_cell_i_j_start_end,
         gpu_md->d_block_leaf_id, gpu_md->d_sort_entries, gpu_md->d_leaf_sort_metadata,
@@ -1063,7 +1082,18 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
 
       /*"Once more unto the breach dear friends, once more!"
        *Issue instruction to launch GPU computations*/
-      gpu_launch_gradient(buf->d_parts_send_g, buf->d_parts_recv_g, d_a, d_H,
+      /* Generate and sort unique cell-direction lists after particle transfer */
+    if (direction_job_count > 0) {
+      cu_error = gpu_launch_direction_projections_gradient(buf->d_parts_send_g,
+          (const struct gpu_direction_projection_job *)gpu_md->d_direction_jobs,
+          direction_job_count, gpu_md->d_sort_entries, stream[0]);
+      if (cu_error != cudaSuccess) error("CUDA gradient projection failed: %s", cudaGetErrorString(cu_error));
+      cu_error = gpu_launch_direction_sort(gpu_md->d_sort_entries,
+          (const struct gpu_direction_projection_job *)gpu_md->d_direction_jobs,
+          direction_job_count, stream[0]);
+      if (cu_error != cudaSuccess) error("CUDA gradient sorting failed: %s", cudaGetErrorString(cu_error));
+    }
+    gpu_launch_gradient(buf->d_parts_send_g, buf->d_parts_recv_g, d_a, d_H,
           n_blocks, gpu_md->d_cell_i_j_start_end,
           gpu_md->d_block_leaf_id, gpu_md->d_sort_entries,
           gpu_md->d_leaf_sort_metadata, space_dim, stream[0], tester_param);
@@ -1111,6 +1141,17 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
 
     /*"Once more unto the breach dear friends, once more!"
      *Issue instruction to launch GPU computations*/
+    /* Generate and sort unique cell-direction lists after particle transfer */
+    if (direction_job_count > 0) {
+      cu_error = gpu_launch_direction_projections_force(buf->d_parts_send_f,
+          (const struct gpu_direction_projection_job *)gpu_md->d_direction_jobs,
+          direction_job_count, gpu_md->d_sort_entries, stream[0]);
+      if (cu_error != cudaSuccess) error("CUDA force projection failed: %s", cudaGetErrorString(cu_error));
+      cu_error = gpu_launch_direction_sort(gpu_md->d_sort_entries,
+          (const struct gpu_direction_projection_job *)gpu_md->d_direction_jobs,
+          direction_job_count, stream[0]);
+      if (cu_error != cudaSuccess) error("CUDA force sorting failed: %s", cudaGetErrorString(cu_error));
+    }
     gpu_launch_force(buf->d_parts_send_f, buf->d_parts_recv_f, d_a, d_H,
         n_blocks, gpu_md->d_cell_i_j_start_end,
         gpu_md->d_block_leaf_id, gpu_md->d_sort_entries,

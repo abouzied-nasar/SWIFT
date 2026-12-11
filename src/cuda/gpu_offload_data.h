@@ -35,6 +35,7 @@ extern "C" {
 #include "gpu_pack_params.h"
 #include "gpu_part_structs.h"
 #include "gpu_sort_structs.h"
+#include "gpu_direction_jobs.h"
 
 #include <cuda_runtime.h>
 
@@ -110,6 +111,9 @@ struct gpu_offload_data {
     struct gpu_sort_entry *sort_entries;
     /* Device copy of the compact directional sort entries */
     struct gpu_sort_entry *d_sort_entries;
+    /* Per-runner deduplicated cell-direction jobs */
+    struct gpu_direction_job *direction_jobs;
+    struct gpu_direction_job *d_direction_jobs;
     /* CPU-side location of each leaf's sort entries */
     struct gpu_leaf_sort_metadata *leaf_sort_metadata;
     /* Device copy of the sort metadata for each leaf computation */
