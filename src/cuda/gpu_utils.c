@@ -140,16 +140,28 @@ void gpu_init_thread(struct engine *e, const int cpuid) {
   size_t mem_recv_g = sizeof(struct gpu_part_recv_g);
   size_t mem_recv_f = sizeof(struct gpu_part_recv_f);
 
+  /* Reserve fixed per-runner GPU allocations before sizing variable buffers
+   * These allocations scale with leaf_buffer_size, not the particle count */
+  const size_t leaf_capacity = gpu_pack_params->leaf_buffer_size;
+  const size_t fixed_gpu_bytes = leaf_capacity * (
+      sizeof(struct gpu_leaf_sort_metadata) +
+      2 * 4 * sizeof(int) +
+      sizeof(struct gpu_target_pruning_reach) +
+      3 * sizeof(int)) + 2 * sizeof(int);
+  if (fixed_gpu_bytes >= free_mem_per_thread)
+    error("Insufficient GPU memory for per-runner leaf metadata");
+  free_mem_per_thread -= fixed_gpu_bytes;
+
   /* Total mem required per thread per particle */
   double mem_req_part = mem_send_d + mem_send_g + mem_send_f
 		  + mem_recv_d + mem_recv_g + mem_recv_f;
 
   /* Memory required per leaf computation launched */
-  double mem_req_leaf_computation = sizeof(int4) + 3 * sizeof(struct gpu_leaf_sort_metadata);
+  double mem_req_leaf_computation = sizeof(int4);
 
   /* Memory required per CUDA block launched including the worst-case
     *directional sort storage associated with that block */
-  double mem_req_CUDA_block = sizeof(int*) + 3 * 2 * GPU_THREAD_BLOCK_SIZE * sizeof(struct gpu_sort_entry);
+  double mem_req_CUDA_block = sizeof(int4) + 2 * GPU_THREAD_BLOCK_SIZE * sizeof(struct gpu_sort_entry);
 
   /* Now we need to figure out how much memory to assign to what */
   /* We need one instance of block_ID per GPU_THREAD_BLOCK_SIZE particles */
