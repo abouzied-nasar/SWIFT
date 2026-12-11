@@ -28,6 +28,8 @@
  * When included in cuda_particle_kernels.cuh compiler complains with
  * error: this declaration may not have extern "C" linkage */
 #include <cuda_pipeline.h>
+/* Needs to be here as it has templates and can't have C linkage */
+#include "gpu_direction_projection.cuh"
 
 /* ifdef __cplusplus prevents name mangling. C code sees exact names
  of functions rather than mangled template names produced by C++ */
@@ -209,3 +211,25 @@ void gpu_launch_force(
 #ifdef __cplusplus
 }
 #endif
+
+/* Generate directional projections for independently scheduled cell-direction jobs */
+extern "C" cudaError_t gpu_launch_direction_projections_density(const struct gpu_part_send_d *parts,
+    const struct gpu_direction_projection_job *jobs, int job_count, struct gpu_sort_entry *entries, cudaStream_t stream) {
+  if (job_count <= 0) return cudaSuccess;
+  gpu_generate_direction_projections<<<job_count, GPU_THREAD_BLOCK_SIZE, 0, stream>>>(parts, jobs, job_count, entries);
+  return cudaGetLastError();
+}
+
+extern "C" cudaError_t gpu_launch_direction_projections_gradient(const struct gpu_part_send_g *parts,
+    const struct gpu_direction_projection_job *jobs, int job_count, struct gpu_sort_entry *entries, cudaStream_t stream) {
+  if (job_count <= 0) return cudaSuccess;
+  gpu_generate_direction_projections<<<job_count, GPU_THREAD_BLOCK_SIZE, 0, stream>>>(parts, jobs, job_count, entries);
+  return cudaGetLastError();
+}
+
+extern "C" cudaError_t gpu_launch_direction_projections_force(const struct gpu_part_send_f *parts,
+    const struct gpu_direction_projection_job *jobs, int job_count, struct gpu_sort_entry *entries, cudaStream_t stream) {
+  if (job_count <= 0) return cudaSuccess;
+  gpu_generate_direction_projections<<<job_count, GPU_THREAD_BLOCK_SIZE, 0, stream>>>(parts, jobs, job_count, entries);
+  return cudaGetLastError();
+}

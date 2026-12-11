@@ -27,6 +27,16 @@ extern "C" {
 
 #include <cuda_runtime.h>
 
+/* Device job descriptors are defined in gpu_direction_projection.cuh */
+struct gpu_direction_projection_job;
+
+cudaError_t gpu_launch_direction_projections_density(const struct gpu_part_send_d *parts,
+    const struct gpu_direction_projection_job *jobs, int job_count, struct gpu_sort_entry *entries, cudaStream_t stream);
+cudaError_t gpu_launch_direction_projections_gradient(const struct gpu_part_send_g *parts,
+    const struct gpu_direction_projection_job *jobs, int job_count, struct gpu_sort_entry *entries, cudaStream_t stream);
+cudaError_t gpu_launch_direction_projections_force(const struct gpu_part_send_f *parts,
+    const struct gpu_direction_projection_job *jobs, int job_count, struct gpu_sort_entry *entries, cudaStream_t stream);
+
 void gpu_launch_density(
     const struct gpu_part_send_d* __restrict__ d_parts_send,
     struct gpu_part_recv_d* __restrict__ d_parts_recv,
