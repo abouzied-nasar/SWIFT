@@ -30,6 +30,7 @@
 #include <cuda_pipeline.h>
 /* Needs to be here as it has templates and can't have C linkage */
 #include "gpu_direction_projection.cuh"
+#include "gpu_direction_sort.cuh"
 
 /* ifdef __cplusplus prevents name mangling. C code sees exact names
  of functions rather than mangled template names produced by C++ */
@@ -41,7 +42,6 @@ extern "C" {
 #include "cuda_config.h"
 #include "cuda_particle_kernels.cuh"
 #include "gpu_launch.h"
-
 #include <config.h>
 #include <cuda.h>
 /* #include <cuda_device_runtime_api.h> */
@@ -231,5 +231,22 @@ extern "C" cudaError_t gpu_launch_direction_projections_force(const struct gpu_p
     const struct gpu_direction_projection_job *jobs, int job_count, struct gpu_sort_entry *entries, cudaStream_t stream) {
   if (job_count <= 0) return cudaSuccess;
   gpu_generate_direction_projections<<<job_count, GPU_THREAD_BLOCK_SIZE, 0, stream>>>(parts, jobs, job_count, entries);
+  return cudaGetLastError();
+}
+
+/* Each CUDA block owns a distinct cell-direction sort and uses one thread for in-place quicksort */
+__global__ void gpu_sort_direction_jobs(struct gpu_sort_entry *entries,
+    const struct gpu_direction_projection_job *jobs, const int job_count) {
+  const int job_id = blockIdx.x;
+  if (job_id >= job_count || threadIdx.x != 0) return;
+  const struct gpu_direction_projection_job job = jobs[job_id];
+  if (job.particle_count > 1) gpu_direction_quicksort(entries + job.sort_start, 0, job.particle_count - 1);
+}
+
+/* Launch after projection generation in the same stream to preserve ordering */
+extern "C" cudaError_t gpu_launch_direction_sort(struct gpu_sort_entry *entries,
+    const struct gpu_direction_projection_job *jobs, const int job_count, cudaStream_t stream) {
+  if (job_count <= 0) return cudaSuccess;
+  gpu_sort_direction_jobs<<<job_count, 1, 0, stream>>>(entries, jobs, job_count);
   return cudaGetLastError();
 }
