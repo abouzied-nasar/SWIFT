@@ -143,6 +143,26 @@ void gpu_data_buffers_init(struct gpu_offload_data *buf,
       2 * params->leaf_buffer_size * sizeof(struct gpu_direction_job));
   swift_assert(cu_error == cudaSuccess);
 
+  const size_t leaf_capacity = params->leaf_buffer_size;
+  cu_error = cudaMallocHost((void **)&buf->gpu_md.target_reaches, leaf_capacity * sizeof(struct gpu_target_pruning_reach));
+  swift_assert(cu_error == cudaSuccess);
+  cu_error = cudaMalloc((void **)&buf->gpu_md.d_target_reaches, leaf_capacity * sizeof(struct gpu_target_pruning_reach));
+  swift_assert(cu_error == cudaSuccess);
+  cu_error = cudaMallocHost((void **)&buf->gpu_md.leaf_corner_flags, leaf_capacity * sizeof(int));
+  swift_assert(cu_error == cudaSuccess);
+  cu_error = cudaMalloc((void **)&buf->gpu_md.d_leaf_corner_flags, leaf_capacity * sizeof(int));
+  swift_assert(cu_error == cudaSuccess);
+  cu_error = cudaMallocHost((void **)&buf->gpu_md.leaf_self_blocks, leaf_capacity * sizeof(int));
+  swift_assert(cu_error == cudaSuccess);
+  cu_error = cudaMalloc((void **)&buf->gpu_md.d_leaf_self_blocks, leaf_capacity * sizeof(int));
+  swift_assert(cu_error == cudaSuccess);
+  cu_error = cudaMalloc((void **)&buf->gpu_md.d_leaf_target_blocks, leaf_capacity * sizeof(int));
+  swift_assert(cu_error == cudaSuccess);
+  cu_error = cudaMalloc((void **)&buf->gpu_md.d_total_blocks, sizeof(int));
+  swift_assert(cu_error == cudaSuccess);
+  cu_error = cudaMalloc((void **)&buf->gpu_md.d_schedule_overflow, sizeof(int));
+  swift_assert(cu_error == cudaSuccess);
+
   /* Allocate one sort metadata entry per leaf computation */
   cu_error = cudaMallocHost(
       (void **)&buf->gpu_md.leaf_sort_metadata,
@@ -238,6 +258,16 @@ void gpu_data_buffers_free(struct gpu_offload_data *buf) {
   swift_assert(cu_error == cudaSuccess);
   cu_error = cudaFree(buf->gpu_md.d_direction_jobs);
   swift_assert(cu_error == cudaSuccess);
+
+  cudaFreeHost(buf->gpu_md.target_reaches);
+  cudaFree(buf->gpu_md.d_target_reaches);
+  cudaFreeHost(buf->gpu_md.leaf_corner_flags);
+  cudaFree(buf->gpu_md.d_leaf_corner_flags);
+  cudaFreeHost(buf->gpu_md.leaf_self_blocks);
+  cudaFree(buf->gpu_md.d_leaf_self_blocks);
+  cudaFree(buf->gpu_md.d_leaf_target_blocks);
+  cudaFree(buf->gpu_md.d_total_blocks);
+  cudaFree(buf->gpu_md.d_schedule_overflow);
 
   cu_error = cudaFreeHost(buf->gpu_md.sort_entries);
   swift_assert(cu_error == cudaSuccess);

@@ -36,6 +36,7 @@ extern "C" {
 #include "gpu_part_structs.h"
 #include "gpu_sort_structs.h"
 #include "gpu_direction_jobs.h"
+#include "gpu_target_pruning_structs.h"
 
 #include <cuda_runtime.h>
 
@@ -118,6 +119,16 @@ struct gpu_offload_data {
     struct gpu_leaf_sort_metadata *leaf_sort_metadata;
     /* Device copy of the sort metadata for each leaf computation */
     struct gpu_leaf_sort_metadata *d_leaf_sort_metadata;
+    /* P9 per-runner target pruning and exact block scheduling scratch */
+    struct gpu_target_pruning_reach *target_reaches;
+    struct gpu_target_pruning_reach *d_target_reaches;
+    int *leaf_corner_flags;
+    int *d_leaf_corner_flags;
+    int *leaf_self_blocks;
+    int *d_leaf_self_blocks;
+    int *d_leaf_target_blocks;
+    int *d_total_blocks;
+    int *d_schedule_overflow;
 
   } gpu_md;
 

@@ -2,12 +2,10 @@
 #define CUDA_GPU_TARGET_PRUNING_CUH
 
 #include "gpu_sort_structs.h"
+#include "gpu_target_pruning_structs.h"
 
 /* Per-leaf conservative reaches, in the projection coordinate system */
-struct gpu_target_pruning_reach {
-  float ci_reach;
-  float cj_reach;
-};
+
 
 /* Compute sorted pair target ranges after the projection and sorting kernels
  * Self leaves have negative sort starts and are deliberately left unchanged */

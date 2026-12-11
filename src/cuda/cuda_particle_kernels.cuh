@@ -863,10 +863,10 @@ __global__ void cuda_kernel_density(
    * a) ci is much larger. b) Using cj to parallelise work following standard "target" path will NOT create enough
    * blocks to be efficient. c) Using ci to parallelise following the "source" path will create enough blocks
    * to be efficient. If any condition is false, use source-parallel path.*/
-  const bool use_ci_source_parallel = ci_much_larger && cj_blocks <= min_blocks_for_target_parallel &&
+  const bool use_ci_source_parallel = false && ci_much_larger && cj_blocks <= min_blocks_for_target_parallel &&
       ci_blocks >= min_blocks_for_source_parallel;
   /* Do the same (but opposite) for cj->ci */
-  const bool use_cj_source_parallel = cj_much_larger && ci_blocks <= min_blocks_for_target_parallel &&
+  const bool use_cj_source_parallel = false && cj_much_larger && ci_blocks <= min_blocks_for_target_parallel &&
       cj_blocks >= min_blocks_for_source_parallel;
 
   /* Get cell positions. The cell position is stored as the final entry in
@@ -1910,10 +1910,10 @@ __global__ void cuda_kernel_gradient(
    * a) ci is much larger. b) Using cj to parallelise work following standard "target" path will NOT create enough
    * blocks to be efficient. c) Using ci to parallelise following the "source" path will create enough blocks
    * to be efficient. If any condition is false, use source-parallel path.*/
-  const bool use_ci_source_parallel = ci_much_larger && cj_blocks <= min_blocks_for_target_parallel &&
+  const bool use_ci_source_parallel = false && ci_much_larger && cj_blocks <= min_blocks_for_target_parallel &&
       ci_blocks >= min_blocks_for_source_parallel && !corner_computation;
    /* Do the same for cj->ci */
-  const bool use_cj_source_parallel = cj_much_larger && ci_blocks <= min_blocks_for_target_parallel &&
+  const bool use_cj_source_parallel = false && cj_much_larger && ci_blocks <= min_blocks_for_target_parallel &&
       cj_blocks >= min_blocks_for_source_parallel && !corner_computation;
 
   /* Get cell positions. The cell position is stored as the final entry in
@@ -2935,10 +2935,10 @@ __global__ void cuda_kernel_force(
    * a) ci is much larger. b) Using cj to parallelise work following standard "target" path will NOT create enough
    * blocks to be efficient. c) Using ci to parallelise following the "source" path will create enough blocks
    * to be efficient. If any condition is false, use source-parallel path.*/
-  const bool use_ci_source_parallel = ci_much_larger && cj_blocks <= min_blocks_for_target_parallel &&
+  const bool use_ci_source_parallel = false && ci_much_larger && cj_blocks <= min_blocks_for_target_parallel &&
       ci_blocks >= min_blocks_for_source_parallel;
   /* Do the same for cj->ci */
-  const bool use_cj_source_parallel = cj_much_larger && ci_blocks <= min_blocks_for_target_parallel &&
+  const bool use_cj_source_parallel = false && cj_much_larger && ci_blocks <= min_blocks_for_target_parallel &&
       cj_blocks >= min_blocks_for_source_parallel;
 
   /* Get cell positions. The cell position is stored as the final entry in

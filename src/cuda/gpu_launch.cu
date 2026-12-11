@@ -267,10 +267,10 @@ extern "C" cudaError_t gpu_launch_target_pruning(const struct gpu_sort_entry *en
 /* Compact pruned pair and unpruned self block mappings in stream order */
 extern "C" cudaError_t gpu_launch_compact_block_schedule(const int *leaf_block_counts,
     const int *leaf_corner_flags, const int *self_block_counts,
-    const int *source_parallel_counts, int leaf_count,
+    int leaf_count,
     int capacity, int4 *block_leaf_id, int *total_blocks, int *overflow, cudaStream_t stream) {
   if (leaf_count <= 0) return cudaSuccess;
   gpu_compact_block_schedule<<<1, 1, 0, stream>>>(leaf_block_counts,
-      leaf_corner_flags, self_block_counts, source_parallel_counts, leaf_count, capacity, block_leaf_id, total_blocks, overflow);
+      leaf_corner_flags, self_block_counts, leaf_count, capacity, block_leaf_id, total_blocks, overflow);
   return cudaGetLastError();
 }

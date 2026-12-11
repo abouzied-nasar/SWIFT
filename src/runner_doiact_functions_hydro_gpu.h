@@ -525,101 +525,6 @@ __attribute__((always_inline)) INLINE static void gpu_get_sorted_pair_reaches(co
   }
 }
 
-/* Calculate conservative pruned target ranges for one pair leaf */
-__attribute__((always_inline)) INLINE static struct gpu_sorted_pair_range gpu_get_sorted_pair_range(const struct cell *cii, const struct cell *cjj,
-    const struct gpu_pack_metadata *md, const int leaf_id, struct gpu_sorted_pair_range range) {
-
-  const int cii_count = cii->hydro.count;
-  const int cjj_count = cjj->hydro.count;
-  const int sid = md->leaf_sid[leaf_id];
-
-#ifdef SWIFT_DEBUG_CHECKS
-  if (cii == cjj)
-    error("Attempting to calculate a directional sorted range for a self leaf leaf_id=%d", leaf_id);
-
-  if (cii_count <= 0 || cjj_count <= 0)
-    error("Attempting to calculate a directional sorted range for empty cells leaf_id=%d ci_count=%d cj_count=%d", leaf_id, cii_count, cjj_count);
-
-  if (sid < 0 || sid >= 13)
-    error("Invalid sort direction while calculating sorted target ranges leaf_id=%d sid=%d", leaf_id, sid);
-#endif
-
-  const struct sort_entry *sort_i = cell_get_hydro_sorts(cii, sid);
-  const struct sort_entry *sort_j = cell_get_hydro_sorts(cjj, sid);
-
-#ifdef SWIFT_DEBUG_CHECKS
-  if (sort_i == NULL || sort_j == NULL)
-    error("Missing CPU directional sort while calculating sorted target ranges leaf_id=%d sid=%d", leaf_id, sid);
-#endif
-
-  /* Get the total movement since the cells were last sorted */
-  const float dx_max = cii->hydro.dx_max_sort + cjj->hydro.dx_max_sort;
-
-  /* Find the first sorted ci particle which can potentially reach cj */
-  int ci_first = cii_count;
-  while (ci_first > 0 && sort_i[ci_first - 1].d + range.ci_reach + dx_max - md->leaf_rshift[leaf_id] > sort_j[0].d)
-    ci_first--;
-
-  /* Find the last sorted cj particle which can potentially reach ci */
-  int cj_last = -1;
-  while (cj_last < cjj_count - 1 && sort_j[cj_last + 1].d - range.cj_reach - dx_max + md->leaf_rshift[leaf_id] < sort_i[cii_count - 1].d)
-    cj_last++;
-
-  range.ci_first = ci_first;
-  range.cj_last = cj_last;
-  range.ci_target_count = cii_count - ci_first;
-  range.cj_target_count = cj_last + 1;
-
-#ifdef SWIFT_DEBUG_CHECKS
-  if (range.ci_first < 0 || range.ci_first > cii_count)
-    error("Invalid first sorted ci target particle leaf=%d ci_first=%d count=%d", leaf_id, range.ci_first, cii_count);
-
-  if (range.cj_last < -1 || range.cj_last >= cjj_count)
-    error("Invalid last sorted cj target particle leaf=%d cj_last=%d count=%d", leaf_id, range.cj_last, cjj_count);
-
-  if (range.ci_target_count < 0 || range.ci_target_count > cii_count)
-    error("Invalid ci density target count leaf=%d target_count=%d count=%d", leaf_id, range.ci_target_count, cii_count);
-
-  if (range.cj_target_count < 0 || range.cj_target_count > cjj_count)
-    error("Invalid cj density target count leaf=%d target_count=%d count=%d", leaf_id, range.cj_target_count, cjj_count);
-#endif
-
-  return range;
-}
-
-/**
- * @brief Copy a CPU directional sort into a GPU sort buffer
- *
- * @param sort CPU directional sort entries
- * @param count Number of particles in the cell
- * @param packed_start Where the cell starts in the packed particle buffer
- * @param gpu_md GPU metadata
- * @param sort_start First entry to write in the GPU sort buffer
- */
-__attribute__((always_inline)) INLINE static void gpu_pack_cell_sort(
-    const struct sort_entry *sort, const int count, const int packed_start,
-    const struct gpu_md *gpu_md, const int sort_start) {
-
-  for (int k = 0; k < count; k++) {
-
-#ifdef SWIFT_DEBUG_CHECKS
-    if (sort[k].i < 0 || sort[k].i >= count)
-      error(
-          "Invalid CPU directional sort index while packing GPU sort: "
-          "k=%d sort_index=%d count=%d",
-          k, sort[k].i, count);
-#endif
-
-    /* Store the projected particle position */
-    gpu_md->sort_entries[sort_start + k].d = sort[k].d;
-
-    /* Convert the cell-local CPU particle index into the absolute
-      *index in the packed GPU particle buffer */
-    gpu_md->sort_entries[sort_start + k].i =
-        packed_start + sort[k].i;
-  }
-}
-
 __attribute__((always_inline)) INLINE static void pack_cell_particles_in_unique_list(const struct runner *r,
                                       const struct scheduler *s,
                                       struct gpu_offload_data *restrict buf,
@@ -708,6 +613,8 @@ __attribute__((always_inline)) INLINE static void pack_cell_particles_in_unique_
       gpu_md->block_leaf_id[n_blocks_packed + b].w = 0;
   }
 
+  gpu_md->leaf_corner_flags[leaf_id] = t->corner_pair_task;
+  gpu_md->leaf_self_blocks[leaf_id] = cii == cjj ? n_blocks_current : 0;
   md->n_blocks_packed += n_blocks_current;
   /*Get a pointer to the full hash table and it's size
    * TODO: Make this a dynamically sized hash table
@@ -745,9 +652,8 @@ __attribute__((always_inline)) INLINE static void pack_cell_particles_in_unique_
 
   } else {
 
-    const int sid = md->leaf_sid[leaf_id];
-
 #ifdef SWIFT_DEBUG_CHECKS
+	const int sid = md->leaf_sid[leaf_id];
     if (sid < 0 || sid >= 13)
       error(
           "Invalid sort direction while packing GPU leaf: "
@@ -755,34 +661,12 @@ __attribute__((always_inline)) INLINE static void pack_cell_particles_in_unique_
           leaf_id, sid);
 #endif
 
-    const struct sort_entry *sort_i =
-        cell_get_hydro_sorts(cii, sid);
-    const struct sort_entry *sort_j =
-        cell_get_hydro_sorts(cjj, sid);
-
-#ifdef SWIFT_DEBUG_CHECKS
-    if (sort_i == NULL || sort_j == NULL)
-      error(
-          "Missing CPU directional sort while packing GPU leaf: "
-          "leaf_id=%d sid=%d",
-          leaf_id, sid);
-#endif
-
-    /* Get the cells' index in the unique list of cells*/
-    const int unique_i = md->my_index[leaf_id].x;
-    const int unique_j = md->my_index[leaf_id].y;
     /*Where do they start and end in the buffers?*/
-    const int ci_packed_start = md->unique_start_end[unique_i].x;
-    const int cj_packed_start = md->unique_start_end[unique_j].x;
     const int ci_sort_start = md->n_sort_entries_packed;
     const int cj_sort_start = ci_sort_start + cii_count;
 
-    /*Pack the CPU sorts*/
-    gpu_pack_cell_sort(sort_i, cii_count, ci_packed_start, gpu_md, ci_sort_start);
-    gpu_pack_cell_sort(sort_j, cjj_count, cj_packed_start, gpu_md, cj_sort_start);
-
     /*Take notes
-     * TODO: Maybe move this into gpu_pack_cell_sort?*/
+     * GPU projection and sorting fill the entries later */
     leaf_sort->ci_sort_start = ci_sort_start;
     leaf_sort->ci_sort_count = cii_count;
     leaf_sort->cj_sort_start = cj_sort_start;
@@ -792,26 +676,13 @@ __attribute__((always_inline)) INLINE static void pack_cell_particles_in_unique_
     leaf_sort->dx_max = cii->hydro.dx_max_sort + cjj->hydro.dx_max_sort;
     leaf_sort->rshift = md->leaf_rshift[leaf_id];
     leaf_sort->max_reach = max(range.ci_reach, range.cj_reach);
+    struct gpu_sorted_pair_range reaches = range;
+    gpu_get_sorted_pair_reaches(cii, cjj, task_subtype, &reaches);
+    gpu_md->target_reaches[leaf_id].ci_reach = reaches.ci_reach;
+    gpu_md->target_reaches[leaf_id].cj_reach = reaches.cj_reach;
     md->n_sort_entries_packed += cii_count + cjj_count;
 
-#ifdef SWIFT_DEBUG_CHECKS
-    /* Check that ci's packed directional sort remains ordered */
-    for (int k = 1; k < cii_count; k++)
-      if (gpu_md->sort_entries[ci_sort_start + k].d <
-          gpu_md->sort_entries[ci_sort_start + k - 1].d)
-        error("Packed ci sort is not ordered: "
-            "leaf=%d sid=%d k=%d",
-            leaf_id, sid, k);
 
-    /* Check that cj's packed directional sort remains ordered */
-    for (int k = 1; k < cjj_count; k++)
-      if (gpu_md->sort_entries[cj_sort_start + k].d <
-          gpu_md->sort_entries[cj_sort_start + k - 1].d)
-        error("Packed cj sort is not ordered: "
-            "leaf=%d sid=%d k=%d",
-            leaf_id, sid, k);
-
-#endif
   }
 
   /* Now finish up bookkeeping*/
@@ -853,7 +724,7 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
 
   /*Get the number of cuda blocks we need to launch. No need for calculation here as
    * this is calculated while we pack*/
-  const int n_blocks = md->n_blocks_packed;
+  int n_blocks = md->n_blocks_packed;
 
   /*Send to GPU to have an idea of space size for periodics*/
   double3 space_dim;
@@ -928,22 +799,6 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
         r->cpuid, leaves_packed,
         md->params.cell_start_end_buffer_size);
 
-  /*Copy the metadata to GPU telling each cuda block what sections of the unique particle data to work on.*/
-  cu_error =
-      cudaMemcpyAsync(&buf->gpu_md.d_block_leaf_id[0],
-          &buf->gpu_md.block_leaf_id[0],
-          md->n_blocks_packed * sizeof(int4),
-          cudaMemcpyHostToDevice, stream[0]);
-
-  if (cu_error != cudaSuccess)
-    error(
-        "CUDA block metadata copy failed: CUDA error '%s' for task_subtype %s: "
-        "cpuid=%i n_blocks_packed=%i capacity=%i copy_size=%zu",
-        cudaGetErrorString(cu_error), subtaskID_names[task_subtype],
-        r->cpuid, md->n_blocks_packed,
-        md->params.cuda_blockid_buffer_size,
-        (size_t)md->n_blocks_packed * sizeof(int4));
-
   /* Build unique cell-direction jobs from the existing packed leaf metadata
    * CPU target pruning still determines the current block schedule */
   int direction_job_count = 0;
@@ -988,6 +843,16 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
         cudaGetErrorString(cu_error),
         subtaskID_names[task_subtype], r->cpuid,
         leaves_packed, md->params.leaf_buffer_size);
+
+  cu_error = cudaMemcpyAsync(gpu_md->d_target_reaches, gpu_md->target_reaches,
+      leaves_packed * sizeof(struct gpu_target_pruning_reach), cudaMemcpyHostToDevice, stream[0]);
+  if (cu_error != cudaSuccess) error("CUDA reach metadata copy failed: %s", cudaGetErrorString(cu_error));
+  cu_error = cudaMemcpyAsync(gpu_md->d_leaf_corner_flags, gpu_md->leaf_corner_flags,
+      leaves_packed * sizeof(int), cudaMemcpyHostToDevice, stream[0]);
+  if (cu_error != cudaSuccess) error("CUDA corner metadata copy failed: %s", cudaGetErrorString(cu_error));
+  cu_error = cudaMemcpyAsync(gpu_md->d_leaf_self_blocks, gpu_md->leaf_self_blocks,
+      leaves_packed * sizeof(int), cudaMemcpyHostToDevice, stream[0]);
+  if (cu_error != cudaSuccess) error("CUDA self metadata copy failed: %s", cudaGetErrorString(cu_error));
 
   /*TODO: Refactor this if at all possible*/
   if (task_subtype == task_subtype_gpu_density){
@@ -1036,7 +901,23 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
           direction_job_count, stream[0]);
       if (cu_error != cudaSuccess) error("CUDA density sorting failed: %s", cudaGetErrorString(cu_error));
     }
-    gpu_launch_density(buf->d_parts_send_d, buf->d_parts_recv_d, d_a, d_H,
+    /* GPU target pruning and exact block scheduling, ordered after sorting */
+    cu_error = gpu_launch_target_pruning(gpu_md->d_sort_entries, gpu_md->d_leaf_sort_metadata,
+        gpu_md->d_target_reaches, leaves_packed, gpu_md->d_leaf_target_blocks, stream[0]);
+    if (cu_error != cudaSuccess) error("GPU target pruning failed: %s", cudaGetErrorString(cu_error));
+    cu_error = gpu_launch_compact_block_schedule(gpu_md->d_leaf_target_blocks,
+        gpu_md->d_leaf_corner_flags, gpu_md->d_leaf_self_blocks,
+        leaves_packed, md->params.cuda_blockid_buffer_size, gpu_md->d_block_leaf_id,
+        gpu_md->d_total_blocks, gpu_md->d_schedule_overflow, stream[0]);
+    if (cu_error != cudaSuccess) error("GPU block scheduling failed: %s", cudaGetErrorString(cu_error));
+    int schedule_overflow = 0;
+    cu_error = cudaMemcpyAsync(&n_blocks, gpu_md->d_total_blocks, sizeof(int), cudaMemcpyDeviceToHost, stream[0]);
+    if (cu_error != cudaSuccess) error("GPU block count copy failed: %s", cudaGetErrorString(cu_error));
+    cu_error = cudaMemcpyAsync(&schedule_overflow, gpu_md->d_schedule_overflow, sizeof(int), cudaMemcpyDeviceToHost, stream[0]);
+    if (cu_error != cudaSuccess) error("GPU schedule status copy failed: %s", cudaGetErrorString(cu_error));
+    cu_error = cudaStreamSynchronize(stream[0]);
+    if (cu_error != cudaSuccess || schedule_overflow) error("GPU scheduling failed or exceeded block capacity");
+    if (n_blocks > 0) gpu_launch_density(buf->d_parts_send_d, buf->d_parts_recv_d, d_a, d_H,
         n_blocks, gpu_md->d_cell_i_j_start_end,
         gpu_md->d_block_leaf_id, gpu_md->d_sort_entries, gpu_md->d_leaf_sort_metadata,
         space_dim, stream[0], tester_param);
@@ -1093,7 +974,23 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
           direction_job_count, stream[0]);
       if (cu_error != cudaSuccess) error("CUDA gradient sorting failed: %s", cudaGetErrorString(cu_error));
     }
-    gpu_launch_gradient(buf->d_parts_send_g, buf->d_parts_recv_g, d_a, d_H,
+    /* GPU target pruning and exact block scheduling, ordered after sorting */
+    cu_error = gpu_launch_target_pruning(gpu_md->d_sort_entries, gpu_md->d_leaf_sort_metadata,
+        gpu_md->d_target_reaches, leaves_packed, gpu_md->d_leaf_target_blocks, stream[0]);
+    if (cu_error != cudaSuccess) error("GPU target pruning failed: %s", cudaGetErrorString(cu_error));
+    cu_error = gpu_launch_compact_block_schedule(gpu_md->d_leaf_target_blocks,
+        gpu_md->d_leaf_corner_flags, gpu_md->d_leaf_self_blocks,
+        leaves_packed, md->params.cuda_blockid_buffer_size, gpu_md->d_block_leaf_id,
+        gpu_md->d_total_blocks, gpu_md->d_schedule_overflow, stream[0]);
+    if (cu_error != cudaSuccess) error("GPU block scheduling failed: %s", cudaGetErrorString(cu_error));
+    int schedule_overflow = 0;
+    cu_error = cudaMemcpyAsync(&n_blocks, gpu_md->d_total_blocks, sizeof(int), cudaMemcpyDeviceToHost, stream[0]);
+    if (cu_error != cudaSuccess) error("GPU block count copy failed: %s", cudaGetErrorString(cu_error));
+    cu_error = cudaMemcpyAsync(&schedule_overflow, gpu_md->d_schedule_overflow, sizeof(int), cudaMemcpyDeviceToHost, stream[0]);
+    if (cu_error != cudaSuccess) error("GPU schedule status copy failed: %s", cudaGetErrorString(cu_error));
+    cu_error = cudaStreamSynchronize(stream[0]);
+    if (cu_error != cudaSuccess || schedule_overflow) error("GPU scheduling failed or exceeded block capacity");
+    if (n_blocks > 0) gpu_launch_gradient(buf->d_parts_send_g, buf->d_parts_recv_g, d_a, d_H,
           n_blocks, gpu_md->d_cell_i_j_start_end,
           gpu_md->d_block_leaf_id, gpu_md->d_sort_entries,
           gpu_md->d_leaf_sort_metadata, space_dim, stream[0], tester_param);
@@ -1152,7 +1049,23 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
           direction_job_count, stream[0]);
       if (cu_error != cudaSuccess) error("CUDA force sorting failed: %s", cudaGetErrorString(cu_error));
     }
-    gpu_launch_force(buf->d_parts_send_f, buf->d_parts_recv_f, d_a, d_H,
+    /* GPU target pruning and exact block scheduling, ordered after sorting */
+    cu_error = gpu_launch_target_pruning(gpu_md->d_sort_entries, gpu_md->d_leaf_sort_metadata,
+        gpu_md->d_target_reaches, leaves_packed, gpu_md->d_leaf_target_blocks, stream[0]);
+    if (cu_error != cudaSuccess) error("GPU target pruning failed: %s", cudaGetErrorString(cu_error));
+    cu_error = gpu_launch_compact_block_schedule(gpu_md->d_leaf_target_blocks,
+        gpu_md->d_leaf_corner_flags, gpu_md->d_leaf_self_blocks,
+        leaves_packed, md->params.cuda_blockid_buffer_size, gpu_md->d_block_leaf_id,
+        gpu_md->d_total_blocks, gpu_md->d_schedule_overflow, stream[0]);
+    if (cu_error != cudaSuccess) error("GPU block scheduling failed: %s", cudaGetErrorString(cu_error));
+    int schedule_overflow = 0;
+    cu_error = cudaMemcpyAsync(&n_blocks, gpu_md->d_total_blocks, sizeof(int), cudaMemcpyDeviceToHost, stream[0]);
+    if (cu_error != cudaSuccess) error("GPU block count copy failed: %s", cudaGetErrorString(cu_error));
+    cu_error = cudaMemcpyAsync(&schedule_overflow, gpu_md->d_schedule_overflow, sizeof(int), cudaMemcpyDeviceToHost, stream[0]);
+    if (cu_error != cudaSuccess) error("GPU schedule status copy failed: %s", cudaGetErrorString(cu_error));
+    cu_error = cudaStreamSynchronize(stream[0]);
+    if (cu_error != cudaSuccess || schedule_overflow) error("GPU scheduling failed or exceeded block capacity");
+    if (n_blocks > 0) gpu_launch_force(buf->d_parts_send_f, buf->d_parts_recv_f, d_a, d_H,
         n_blocks, gpu_md->d_cell_i_j_start_end,
         gpu_md->d_block_leaf_id, gpu_md->d_sort_entries,
         gpu_md->d_leaf_sort_metadata, space_dim, stream[0], tester_param);
@@ -1503,20 +1416,11 @@ __attribute__((always_inline)) INLINE static void runner_gpu_pack_and_launch(
       range.ci_reach = 0.f;
       range.cj_reach = 0.f;
 
-      /* Calculate reduced target ranges for sorted pair computations */
-      if (cii != cjj && (t->subtype == task_subtype_gpu_density ||
-          t->subtype == task_subtype_gpu_gradient ||
-          t->subtype == task_subtype_gpu_force)) {
-        /*Calculate how far ci can see into cj and vice-versa */
-        gpu_get_sorted_pair_reaches(cii, cjj, t->subtype, &range);
-        range = gpu_get_sorted_pair_range(cii, cjj, md, md->n_leaves_packed, range);
-      }
-
       /*How many cuda blocks do we need for the larger (conservative) pruned target range?*/
       const int n_pruned_targets = max(range.ci_target_count, range.cj_target_count);
       const int n_blocks_current = (n_pruned_targets + GPU_THREAD_BLOCK_SIZE - 1) / GPU_THREAD_BLOCK_SIZE;
       /* Number of sort entries required by this leaf */
-      const size_t n_sort_entries_current = cii != cjj && n_blocks_current > 0 ? (size_t)cii->hydro.count + cjj->hydro.count : 0;
+      const size_t n_sort_entries_current = cii != cjj ? (size_t)cii->hydro.count + cjj->hydro.count : 0;
 
 #ifdef SWIFT_DEBUG_CHECKS
       /* A single leaf interaction should always fit in an empty buffer unless the buffer is pathologically miniscule.
