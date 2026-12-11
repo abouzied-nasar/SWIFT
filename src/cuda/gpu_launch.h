@@ -31,7 +31,8 @@ extern "C" {
 struct gpu_direction_projection_job;
 
 cudaError_t gpu_launch_compact_block_schedule(const int *leaf_block_counts,
-    const int *leaf_corner_flags, const int *self_block_counts, int leaf_count,
+    const int *leaf_corner_flags, const int *self_block_counts,
+    const int *source_parallel_counts, int leaf_count,
     int capacity, int4 *block_leaf_id, int *total_blocks, int *overflow, cudaStream_t stream);
 
 struct gpu_target_pruning_reach;
