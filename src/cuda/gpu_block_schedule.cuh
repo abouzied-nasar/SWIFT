@@ -8,12 +8,12 @@
  * Pair leaves use the target-pruning result when target parallelism is valid
  * The caller must supply a conservative count for source-parallel pair leaves */
 __global__ void gpu_compact_block_schedule(const int *leaf_block_counts,
-    const int *leaf_corner_flags, const int leaf_count, const int capacity,
+    const int *leaf_corner_flags, const int *self_block_counts, const int leaf_count, const int capacity,
     int4 *block_leaf_id, int *total_blocks, int *overflow) {
   if (blockIdx.x != 0 || threadIdx.x != 0) return;
   int offset = 0;
   for (int leaf = 0; leaf < leaf_count; leaf++) {
-    const int count = leaf_block_counts[leaf];
+    const int count = leaf_block_counts[leaf] < 0 ? self_block_counts[leaf] : leaf_block_counts[leaf];
     if (count < 0 || count > capacity - offset) {
       *overflow = 1;
       *total_blocks = 0;

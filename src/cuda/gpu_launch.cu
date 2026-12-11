@@ -32,6 +32,7 @@
 #include "gpu_direction_projection.cuh"
 #include "gpu_direction_sort.cuh"
 #include "gpu_target_pruning.cuh"
+#include "gpu_block_schedule.cuh"
 
 /* ifdef __cplusplus prevents name mangling. C code sees exact names
  of functions rather than mangled template names produced by C++ */
@@ -260,5 +261,15 @@ extern "C" cudaError_t gpu_launch_target_pruning(const struct gpu_sort_entry *en
   const int threads = 128;
   gpu_prune_pair_targets<<<(leaf_count + threads - 1) / threads, threads, 0, stream>>>(
       entries, leaf_sorts, reaches, leaf_count, GPU_THREAD_BLOCK_SIZE, leaf_block_counts);
+  return cudaGetLastError();
+}
+
+/* Compact pruned pair and unpruned self block mappings in stream order */
+extern "C" cudaError_t gpu_launch_compact_block_schedule(const int *leaf_block_counts,
+    const int *leaf_corner_flags, const int *self_block_counts, int leaf_count,
+    int capacity, int4 *block_leaf_id, int *total_blocks, int *overflow, cudaStream_t stream) {
+  if (leaf_count <= 0) return cudaSuccess;
+  gpu_compact_block_schedule<<<1, 1, 0, stream>>>(leaf_block_counts,
+      leaf_corner_flags, self_block_counts, leaf_count, capacity, block_leaf_id, total_blocks, overflow);
   return cudaGetLastError();
 }
