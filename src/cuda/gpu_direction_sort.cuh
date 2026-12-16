@@ -34,9 +34,18 @@ __device__ __forceinline__ int gpu_direction_median_pivot(const struct gpu_sort_
   return gpu_direction_sort_less(b, c) ? last : middle;
 }
 
-/* Alternate partition input and output buffers to avoid copying every partition
- * back to entries. Completed partitions and pivots always end up in entries
- * Requires exactly 128 threads per block */
+/* Inclusive warp scan without shared-memory barriers */
+__device__ __forceinline__ int gpu_direction_warp_scan(int value) {
+  const int lane = threadIdx.x & 31;
+  for (int delta = 1; delta < 32; delta *= 2) {
+    const int previous = __shfl_up_sync(0xffffffffu, value, delta);
+    if (lane >= delta) value += previous;
+  }
+  return value;
+}
+
+/* Alternate input/output buffers while using warp scans for partition offsets
+ * Requires 128 threads per block, four complete warps and disjoint job buffers */
 __device__ __forceinline__ void gpu_direction_cooperative_quicksort(struct gpu_sort_entry *entries,
     struct gpu_sort_entry *scratch, const int count) {
   __shared__ int stack_first[64];
@@ -49,10 +58,10 @@ __device__ __forceinline__ void gpu_direction_cooperative_quicksort(struct gpu_s
   __shared__ int source_scratch;
   __shared__ int pivot_index;
   __shared__ int partition_left;
-  __shared__ int left_count[128];
-  __shared__ int right_count[128];
-  __shared__ int left_offset[128];
-  __shared__ int right_offset[128];
+  __shared__ int warp_left_totals[4];
+  __shared__ int warp_right_totals[4];
+  __shared__ int warp_left_bases[4];
+  __shared__ int warp_right_bases[4];
   __shared__ struct gpu_sort_entry pivot;
 
   if (threadIdx.x == 0) {
@@ -99,26 +108,33 @@ __device__ __forceinline__ void gpu_direction_cooperative_quicksort(struct gpu_s
       if (gpu_direction_sort_less(source[k], pivot)) less++;
       else greater++;
     }
-    left_count[threadIdx.x] = less;
-    right_count[threadIdx.x] = greater;
-    __syncthreads();
 
-    /* Inclusive Hillis-Steele scans followed by exclusive offsets */
-    for (int stride = 1; stride < 128; stride *= 2) {
-      const int left_add = threadIdx.x >= stride ? left_count[threadIdx.x - stride] : 0;
-      const int right_add = threadIdx.x >= stride ? right_count[threadIdx.x - stride] : 0;
-      __syncthreads();
-      left_count[threadIdx.x] += left_add;
-      right_count[threadIdx.x] += right_add;
-      __syncthreads();
+    const int lane = threadIdx.x & 31;
+    const int warp = threadIdx.x >> 5;
+    const int left_scan = gpu_direction_warp_scan(less);
+    const int right_scan = gpu_direction_warp_scan(greater);
+    if (lane == 31) {
+      warp_left_totals[warp] = left_scan;
+      warp_right_totals[warp] = right_scan;
     }
-    if (threadIdx.x == 0) partition_left = left_count[127];
-    left_offset[threadIdx.x] = threadIdx.x == 0 ? 0 : left_count[threadIdx.x - 1];
-    right_offset[threadIdx.x] = threadIdx.x == 0 ? 0 : right_count[threadIdx.x - 1];
     __syncthreads();
 
-    int write_left = left_offset[threadIdx.x];
-    int write_right = right_offset[threadIdx.x];
+    /* Four warp totals are scanned by one warp, then broadcast via shared memory */
+    if (warp == 0) {
+      const int left_total = lane < 4 ? warp_left_totals[lane] : 0;
+      const int right_total = lane < 4 ? warp_right_totals[lane] : 0;
+      const int left_prefix = gpu_direction_warp_scan(left_total);
+      const int right_prefix = gpu_direction_warp_scan(right_total);
+      if (lane < 4) {
+        warp_left_bases[lane] = left_prefix - left_total;
+        warp_right_bases[lane] = right_prefix - right_total;
+      }
+      if (lane == 3) partition_left = left_prefix;
+    }
+    __syncthreads();
+
+    int write_left = warp_left_bases[warp] + left_scan - less;
+    int write_right = warp_right_bases[warp] + right_scan - greater;
     for (int k = first + threadIdx.x; k <= last; k += blockDim.x) {
       if (k == pivot_index) continue;
       const struct gpu_sort_entry entry = source[k];

@@ -35,6 +35,9 @@ extern "C" {
 #include "timers.h"
 #include "sort_part.h"
 #include <string.h>
+#ifdef SWIFT_GPU_SORT_REUSE_TRACE
+#include <stdio.h>
+#endif
 
 #ifdef WITH_CUDA
 #include "cuda/cuda_config.h"
@@ -800,6 +803,15 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
 
   /* Build unique cell-direction jobs from the existing packed leaf metadata
    * CPU target pruning still determines the current block schedule */
+#ifdef SWIFT_GPU_SORT_REUSE_TRACE
+  /* Per-runner, per-stage traces avoid contention between concurrent runners
+   * Diagnostics are disabled unless SWIFT_GPU_SORT_REUSE_TRACE is defined */
+  const char *trace_stage = task_subtype == task_subtype_gpu_density ? "density" : task_subtype == task_subtype_gpu_gradient ? "gradient" : "force";
+  char trace_filename[128];
+  snprintf(trace_filename, sizeof(trace_filename), "gpu_sort_reuse_%s_runner_%d.csv", trace_stage, r->cpuid);
+  FILE *trace_file = fopen(trace_filename, "a");
+  if (trace_file == NULL) error("Unable to open GPU sorting reuse trace %s", trace_filename);
+#endif
   int direction_job_count = 0;
   for (int leaf = 0; leaf < leaves_packed; leaf++) {
     struct gpu_leaf_sort_metadata *ls = &gpu_md->leaf_sort_metadata[leaf];
@@ -818,9 +830,21 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
       if (index < 0) error("Unable to add GPU direction job leaf=%d side=%d", leaf, side);
       if (side == 0) ls->ci_sort_start = gpu_md->direction_jobs[index].sort_start;
       else ls->cj_sort_start = gpu_md->direction_jobs[index].sort_start;
-      if (index == direction_job_count) direction_job_count++;
+      if (index == direction_job_count) {
+#ifdef SWIFT_GPU_SORT_REUSE_TRACE
+        /* Cell identity is the host cell pointer, never the packed buffer offset
+         * This measures potential reuse, not validity of cached projections */
+        const int unique_cell = side == 0 ? unique_i : unique_j;
+        fprintf(trace_file, "%d,%s,%d,%p,%d,%d\n", r->e->step, trace_stage, r->cpuid,
+            (void *)md->unique_cells[unique_cell], sid, counts[side]);
+#endif
+        direction_job_count++;
+      }
     }
   }
+#ifdef SWIFT_GPU_SORT_REUSE_TRACE
+  if (fclose(trace_file) != 0) error("Failed to close GPU sorting reuse trace %s", trace_filename);
+#endif
   if (direction_job_count > 0) {
     cu_error = cudaMemcpyAsync(gpu_md->d_direction_jobs, gpu_md->direction_jobs,
         direction_job_count * sizeof(struct gpu_direction_job), cudaMemcpyHostToDevice, stream[0]);
