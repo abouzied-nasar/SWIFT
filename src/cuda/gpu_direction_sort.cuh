@@ -3,12 +3,12 @@
 
 #include "gpu_sort_structs.h"
 
-/* A total order is required so that every pivot has exactly one equal entry */
+/* Compare projections with deterministic packed-index tie breaking */
 __device__ __forceinline__ int gpu_direction_sort_less(const struct gpu_sort_entry a, const struct gpu_sort_entry b) {
   return a.d < b.d || (a.d == b.d && a.i < b.i);
 }
 
-/* Retain the sequential algorithm for tiny partitions */
+/* Retain selection sort for small partitions */
 __device__ __forceinline__ void gpu_direction_selection_sort(struct gpu_sort_entry *entries, int first, int last) {
   for (int i = first; i < last; i++) {
     int smallest = i;
@@ -20,10 +20,23 @@ __device__ __forceinline__ void gpu_direction_selection_sort(struct gpu_sort_ent
   }
 }
 
-/* One CUDA block sorts one cell-direction job cooperatively
- * All threads participate in partitioning and copying disjoint ranges
- * The scratch range is private to the job and has the same size as its entries
- * Pivot selection is deterministic and the index tie-breaker makes it unique */
+/* Median of three under the same total ordering used by partitioning */
+__device__ __forceinline__ int gpu_direction_median_pivot(const struct gpu_sort_entry *entries, const int first, const int last) {
+  const int middle = first + (last - first) / 2;
+  const struct gpu_sort_entry a = entries[first];
+  const struct gpu_sort_entry b = entries[middle];
+  const struct gpu_sort_entry c = entries[last];
+  if (gpu_direction_sort_less(a, b)) {
+    if (gpu_direction_sort_less(b, c)) return middle;
+    return gpu_direction_sort_less(a, c) ? last : first;
+  }
+  if (gpu_direction_sort_less(a, c)) return first;
+  return gpu_direction_sort_less(b, c) ? last : middle;
+}
+
+/* Cooperatively partition one cell-direction list using a parallel block scan
+ * Requires exactly 128 threads per block, as used by gpu_launch_direction_sort
+ * All threads execute every barrier, including those with no input elements */
 __device__ __forceinline__ void gpu_direction_cooperative_quicksort(struct gpu_sort_entry *entries,
     struct gpu_sort_entry *scratch, const int count) {
   __shared__ int stack_first[64];
@@ -54,7 +67,7 @@ __device__ __forceinline__ void gpu_direction_cooperative_quicksort(struct gpu_s
         stack_size--;
         first = stack_first[stack_size];
         last = stack_last[stack_size];
-        pivot_index = first + (last - first) / 2;
+        pivot_index = gpu_direction_median_pivot(entries, first, last);
         pivot = entries[pivot_index];
       }
     }
@@ -79,17 +92,19 @@ __device__ __forceinline__ void gpu_direction_cooperative_quicksort(struct gpu_s
     right_count[threadIdx.x] = greater;
     __syncthreads();
 
-    if (threadIdx.x == 0) {
-      int left = 0;
-      int right = 0;
-      for (int t = 0; t < blockDim.x; t++) {
-        left_offset[t] = left;
-        right_offset[t] = right;
-        left += left_count[t];
-        right += right_count[t];
-      }
-      partition_left = left;
+    /* Inclusive Hillis-Steele scans, then convert to exclusive offsets
+     * Both arrays are updated in parallel with a barrier between steps */
+    for (int stride = 1; stride < 128; stride *= 2) {
+      const int left_add = threadIdx.x >= stride ? left_count[threadIdx.x - stride] : 0;
+      const int right_add = threadIdx.x >= stride ? right_count[threadIdx.x - stride] : 0;
+      __syncthreads();
+      left_count[threadIdx.x] += left_add;
+      right_count[threadIdx.x] += right_add;
+      __syncthreads();
     }
+    if (threadIdx.x == 0) partition_left = left_count[127];
+    left_offset[threadIdx.x] = threadIdx.x == 0 ? 0 : left_count[threadIdx.x - 1];
+    right_offset[threadIdx.x] = threadIdx.x == 0 ? 0 : right_count[threadIdx.x - 1];
     __syncthreads();
 
     int write_left = left_offset[threadIdx.x];
@@ -108,7 +123,6 @@ __device__ __forceinline__ void gpu_direction_cooperative_quicksort(struct gpu_s
 
     if (threadIdx.x == 0) {
       const int middle = first + partition_left;
-      /* Push larger partition first to keep the depth-first stack bounded */
       const int left_length = middle - first;
       const int right_length = last - middle;
       if (left_length > right_length) {
