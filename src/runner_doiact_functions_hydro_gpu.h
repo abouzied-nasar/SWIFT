@@ -20,6 +20,10 @@
 #ifndef RUNNER_DOIACT_FUNCTIONS_HYDRO_GPU_H
 #define RUNNER_DOIACT_FUNCTIONS_HYDRO_GPU_H
 
+#ifndef SWIFT_GPU_SORT_REUSE_TRACE
+#define SWIFT_GPU_SORT_REUSE_TRACE
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
