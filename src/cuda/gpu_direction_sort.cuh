@@ -34,17 +34,19 @@ __device__ __forceinline__ int gpu_direction_median_pivot(const struct gpu_sort_
   return gpu_direction_sort_less(b, c) ? last : middle;
 }
 
-/* Cooperatively partition one cell-direction list using a parallel block scan
- * Requires exactly 128 threads per block, as used by gpu_launch_direction_sort
- * All threads execute every barrier, including those with no input elements */
+/* Alternate partition input and output buffers to avoid copying every partition
+ * back to entries. Completed partitions and pivots always end up in entries
+ * Requires exactly 128 threads per block */
 __device__ __forceinline__ void gpu_direction_cooperative_quicksort(struct gpu_sort_entry *entries,
     struct gpu_sort_entry *scratch, const int count) {
   __shared__ int stack_first[64];
   __shared__ int stack_last[64];
+  __shared__ int stack_source_scratch[64];
   __shared__ int stack_size;
   __shared__ int first;
   __shared__ int last;
   __shared__ int active;
+  __shared__ int source_scratch;
   __shared__ int pivot_index;
   __shared__ int partition_left;
   __shared__ int left_count[128];
@@ -57,6 +59,7 @@ __device__ __forceinline__ void gpu_direction_cooperative_quicksort(struct gpu_s
     stack_size = count > 1 ? 1 : 0;
     stack_first[0] = 0;
     stack_last[0] = count - 1;
+    stack_source_scratch[0] = 0;
   }
   __syncthreads();
 
@@ -67,16 +70,24 @@ __device__ __forceinline__ void gpu_direction_cooperative_quicksort(struct gpu_s
         stack_size--;
         first = stack_first[stack_size];
         last = stack_last[stack_size];
-        pivot_index = gpu_direction_median_pivot(entries, first, last);
-        pivot = entries[pivot_index];
+        source_scratch = stack_source_scratch[stack_size];
+        const struct gpu_sort_entry *source = source_scratch ? scratch : entries;
+        pivot_index = gpu_direction_median_pivot(source, first, last);
+        pivot = source[pivot_index];
       }
     }
     __syncthreads();
     if (!active) break;
 
+    struct gpu_sort_entry *source = source_scratch ? scratch : entries;
+    struct gpu_sort_entry *destination = source_scratch ? entries : scratch;
     const int length = last - first + 1;
     if (length <= 16) {
-      if (threadIdx.x == 0) gpu_direction_selection_sort(entries, first, last);
+      if (threadIdx.x == 0) gpu_direction_selection_sort(source, first, last);
+      __syncthreads();
+      if (source_scratch) {
+        for (int k = first + threadIdx.x; k <= last; k += blockDim.x) entries[k] = scratch[k];
+      }
       __syncthreads();
       continue;
     }
@@ -85,15 +96,14 @@ __device__ __forceinline__ void gpu_direction_cooperative_quicksort(struct gpu_s
     int greater = 0;
     for (int k = first + threadIdx.x; k <= last; k += blockDim.x) {
       if (k == pivot_index) continue;
-      if (gpu_direction_sort_less(entries[k], pivot)) less++;
+      if (gpu_direction_sort_less(source[k], pivot)) less++;
       else greater++;
     }
     left_count[threadIdx.x] = less;
     right_count[threadIdx.x] = greater;
     __syncthreads();
 
-    /* Inclusive Hillis-Steele scans, then convert to exclusive offsets
-     * Both arrays are updated in parallel with a barrier between steps */
+    /* Inclusive Hillis-Steele scans followed by exclusive offsets */
     for (int stride = 1; stride < 128; stride *= 2) {
       const int left_add = threadIdx.x >= stride ? left_count[threadIdx.x - stride] : 0;
       const int right_add = threadIdx.x >= stride ? right_count[threadIdx.x - stride] : 0;
@@ -111,38 +121,44 @@ __device__ __forceinline__ void gpu_direction_cooperative_quicksort(struct gpu_s
     int write_right = right_offset[threadIdx.x];
     for (int k = first + threadIdx.x; k <= last; k += blockDim.x) {
       if (k == pivot_index) continue;
-      const struct gpu_sort_entry entry = entries[k];
-      if (gpu_direction_sort_less(entry, pivot)) scratch[first + write_left++] = entry;
-      else scratch[first + partition_left + 1 + write_right++] = entry;
+      const struct gpu_sort_entry entry = source[k];
+      if (gpu_direction_sort_less(entry, pivot)) destination[first + write_left++] = entry;
+      else destination[first + partition_left + 1 + write_right++] = entry;
     }
-    if (threadIdx.x == 0) scratch[first + partition_left] = pivot;
+    if (threadIdx.x == 0) destination[first + partition_left] = pivot;
     __syncthreads();
 
-    for (int k = first + threadIdx.x; k <= last; k += blockDim.x) entries[k] = scratch[k];
+    /* The pivot is final and must reside in the interaction buffer */
+    if (threadIdx.x == 0 && !source_scratch) entries[first + partition_left] = pivot;
     __syncthreads();
 
     if (threadIdx.x == 0) {
       const int middle = first + partition_left;
       const int left_length = middle - first;
       const int right_length = last - middle;
+      const int next_source_scratch = !source_scratch;
       if (left_length > right_length) {
         if (left_length > 1) {
           stack_first[stack_size] = first;
-          stack_last[stack_size++] = middle - 1;
-        }
+          stack_last[stack_size] = middle - 1;
+          stack_source_scratch[stack_size++] = next_source_scratch;
+        } else if (left_length == 1 && next_source_scratch) entries[first] = destination[first];
         if (right_length > 1) {
           stack_first[stack_size] = middle + 1;
-          stack_last[stack_size++] = last;
-        }
+          stack_last[stack_size] = last;
+          stack_source_scratch[stack_size++] = next_source_scratch;
+        } else if (right_length == 1 && next_source_scratch) entries[last] = destination[last];
       } else {
         if (right_length > 1) {
           stack_first[stack_size] = middle + 1;
-          stack_last[stack_size++] = last;
-        }
+          stack_last[stack_size] = last;
+          stack_source_scratch[stack_size++] = next_source_scratch;
+        } else if (right_length == 1 && next_source_scratch) entries[last] = destination[last];
         if (left_length > 1) {
           stack_first[stack_size] = first;
-          stack_last[stack_size++] = middle - 1;
-        }
+          stack_last[stack_size] = middle - 1;
+          stack_source_scratch[stack_size++] = next_source_scratch;
+        } else if (left_length == 1 && next_source_scratch) entries[first] = destination[first];
       }
     }
     __syncthreads();
