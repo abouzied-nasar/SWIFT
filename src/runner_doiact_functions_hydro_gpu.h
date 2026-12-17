@@ -20,6 +20,10 @@
 #ifndef RUNNER_DOIACT_FUNCTIONS_HYDRO_GPU_H
 #define RUNNER_DOIACT_FUNCTIONS_HYDRO_GPU_H
 
+//#ifndef SWIFT_GPU_SORT_REUSE_TRACE
+//#define SWIFT_GPU_SORT_REUSE_TRACE
+//#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -677,14 +681,13 @@ __attribute__((always_inline)) INLINE static void pack_cell_particles_in_unique_
     /*Take notes
      * GPU projection and sorting fill the entries later */
 #ifdef WITH_CUDA
-    /* Initial density may run before the persistent cache is populated
-     * Missing entries are not fatal while the original GPU sorting is active */
+    /* Keep a missing or inconsistent sort invalid for the GPU fallback */
     const int cached_sid = md->leaf_sid[leaf_id];
     size_t cached_i, cached_j;
     int count_i, count_j;
-    if (cached_sid >= 0 && cached_sid < 13 && !gpu_sort_cache_lookup(cii, cached_sid, &cached_i, &count_i) && !gpu_sort_cache_lookup(cjj, cached_sid, &cached_j, &count_j) && count_i == cii_count && count_j == cjj_count && cached_i <= (size_t)(INT_MAX - cii_count) && cached_j <= (size_t)(INT_MAX - cjj_count)) {
-      md->ci_cached_sort_start[leaf_id] = (int)cached_i;
-      md->cj_cached_sort_start[leaf_id] = (int)cached_j;
+    if (cached_sid >= 0 && cached_sid < 13) {
+      if (!gpu_sort_cache_lookup(cii, cached_sid, &cached_i, &count_i) && count_i == cii_count && cached_i <= (size_t)(INT_MAX - cii_count)) md->ci_cached_sort_start[leaf_id] = (int)cached_i;
+      if (!gpu_sort_cache_lookup(cjj, cached_sid, &cached_j, &count_j) && count_j == cjj_count && cached_j <= (size_t)(INT_MAX - cjj_count)) md->cj_cached_sort_start[leaf_id] = (int)cached_j;
     }
 #endif
 
@@ -845,13 +848,25 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
   snprintf(trace_filename, sizeof(trace_filename), "gpu_sort_reuse_%s_runner_%d.csv", trace_stage, r->cpuid);
   FILE *trace_file = fopen(trace_filename, "a");
   if (trace_file == NULL) error("Unable to open GPU sorting reuse trace %s", trace_filename);
+  int cached_pairs = 0;
+  int fallback_pairs = 0;
+  int first_miss = -1;
 #endif
   int direction_job_count = 0;
   for (int leaf = 0; leaf < leaves_packed; leaf++) {
     struct gpu_leaf_sort_metadata *ls = &gpu_md->leaf_sort_metadata[leaf];
     if (ls->ci_sort_count <= 0 || ls->cj_sort_count <= 0) continue;
     /* Cached pairs need no projection or sort jobs in this batch */
-    if (gpu_cached_leaf_sort_available(d_cached_sort_entries, &gpu_md->cached_leaf_sort_metadata[leaf])) continue;
+    if (gpu_cached_leaf_sort_available(d_cached_sort_entries, &gpu_md->cached_leaf_sort_metadata[leaf])) {
+#ifdef SWIFT_GPU_SORT_REUSE_TRACE
+      cached_pairs++;
+#endif
+      continue;
+    }
+#ifdef SWIFT_GPU_SORT_REUSE_TRACE
+    fallback_pairs++;
+    if (first_miss < 0) first_miss = leaf;
+#endif
     const int sid = md->leaf_sid[leaf];
     const int unique_i = md->my_index[leaf].x;
     const int unique_j = md->my_index[leaf].y;
@@ -868,8 +883,7 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
       else ls->cj_sort_start = gpu_md->direction_jobs[index].sort_start;
       if (index == direction_job_count) {
 #ifdef SWIFT_GPU_SORT_REUSE_TRACE
-        /* Cell identity is the host cell pointer, never the packed buffer offset
-         * This measures potential reuse, not validity of cached projections */
+        /* Record each unique fallback job using its host cell identity */
         const int unique_cell = side == 0 ? unique_i : unique_j;
         fprintf(trace_file, "%d,%s,%d,%p,%d,%d\n", r->e->step, trace_stage, r->cpuid,
             (void *)md->unique_cells[unique_cell], sid, counts[side]);
@@ -880,6 +894,8 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
   }
 #ifdef SWIFT_GPU_SORT_REUSE_TRACE
   if (fclose(trace_file) != 0) error("Failed to close GPU sorting reuse trace %s", trace_filename);
+  if (cached_pairs || fallback_pairs) message("GPU sort coverage step=%d stage=%s runner=%d cached_pairs=%d fallback_pairs=%d fallback_jobs=%d", r->e->step, trace_stage, r->cpuid, cached_pairs, fallback_pairs, direction_job_count);
+  if (first_miss >= 0) message("GPU sort first miss step=%d stage=%s runner=%d leaf=%d sid=%d ci=%p cj=%p ci_offset=%d cj_offset=%d pool_ready=%d", r->e->step, trace_stage, r->cpuid, first_miss, md->leaf_sid[first_miss], (void *)md->unique_cells[md->my_index[first_miss].x], (void *)md->unique_cells[md->my_index[first_miss].y], md->ci_cached_sort_start[first_miss], md->cj_cached_sort_start[first_miss], d_cached_sort_entries != NULL);
 #endif
   if (direction_job_count > 0) {
     cu_error = cudaMemcpyAsync(gpu_md->d_direction_jobs, gpu_md->direction_jobs,

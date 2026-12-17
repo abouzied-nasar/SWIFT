@@ -2421,6 +2421,30 @@ void scheduler_enqueue_mapper(void *map_data, int num_elements,
   pthread_cond_broadcast(&s->sleep_cond);
 }
 
+#ifdef WITH_CUDA
+/**
+ * @brief Activate the cache producers required by active GPU density tasks
+ *
+ * A valid CPU sort still needs uploading after the device cache is reset
+ *
+ * @param s The scheduler with its active list populated but not yet enqueued
+ */
+static void scheduler_activate_gpu_sort_offloads(struct scheduler *s) {
+  /* Activation appends to this list, so only scan its original entries */
+  const int active_count = s->active_count;
+  for (int i = 0; i < active_count; i++) {
+    const struct task *t = &s->tasks[s->tid_active[i]];
+    if (t->skip || t->subtype != task_subtype_gpu_density || (t->type != task_type_self && t->type != task_type_pair)) continue;
+
+    struct cell *super_i = t->ci->hydro.super;
+    struct cell *super_j = t->type == task_type_pair ? t->cj->hydro.super : super_i;
+    if (super_i == NULL || super_j == NULL || super_i->hydro.sort_offload == NULL || super_j->hydro.sort_offload == NULL) error("Active GPU density task has no sort-offload producer");
+    scheduler_activate(s, super_i->hydro.sort_offload);
+    if (super_j != super_i) scheduler_activate(s, super_j->hydro.sort_offload);
+  }
+}
+#endif
+
 /**
  * @brief Start the scheduler, i.e. fill the queues with ready tasks.
  *
@@ -2434,6 +2458,11 @@ void scheduler_start(struct scheduler *s) {
       s->queues[i].gpu_tasks_left[j] = 0;
     }
   }
+#endif
+
+#ifdef WITH_CUDA
+  /* Add the producers before computing any scheduler wait counts */
+  scheduler_activate_gpu_sort_offloads(s);
 #endif
 
   /* Re-wait the tasks. */
