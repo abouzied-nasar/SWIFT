@@ -35,6 +35,7 @@ extern "C" {
 #include "timers.h"
 #include "sort_part.h"
 #include <string.h>
+#include <limits.h>
 #ifdef SWIFT_GPU_SORT_REUSE_TRACE
 #include <stdio.h>
 #endif
@@ -43,6 +44,7 @@ extern "C" {
 #include "cuda/cuda_config.h"
 #include "cuda/gpu_launch.h"
 #include "cuda/gpu_offload_data.h"
+#include "cuda/gpu_sort_cache.h"
 
 #include <cuda.h>
 #include <cuda_runtime.h>
@@ -639,6 +641,11 @@ __attribute__((always_inline)) INLINE static void pack_cell_particles_in_unique_
 
   struct gpu_leaf_sort_metadata *leaf_sort = &gpu_md->leaf_sort_metadata[leaf_id];
 
+  /* Store persistent offsets only in CPU metadata so the GPU structure
+   * layout and the existing directional sorting path remain unchanged */
+  md->ci_cached_sort_start[leaf_id] = -1;
+  md->cj_cached_sort_start[leaf_id] = -1;
+
   /* Self computations use the existing unsorted interactions. Mark them as such
    * Also, if we have no work for a pair task n_blocks_current == 0 so we don't need to pack metadata*/
   if (cii == cjj || n_blocks_current == 0) {
@@ -669,6 +676,18 @@ __attribute__((always_inline)) INLINE static void pack_cell_particles_in_unique_
 
     /*Take notes
      * GPU projection and sorting fill the entries later */
+#ifdef WITH_CUDA
+    /* Initial density may run before the persistent cache is populated
+     * Missing entries are not fatal while the original GPU sorting is active */
+    const int cached_sid = md->leaf_sid[leaf_id];
+    size_t cached_i, cached_j;
+    int count_i, count_j;
+    if (cached_sid >= 0 && cached_sid < 13 && !gpu_sort_cache_lookup(cii, cached_sid, &cached_i, &count_i) && !gpu_sort_cache_lookup(cjj, cached_sid, &cached_j, &count_j) && count_i == cii_count && count_j == cjj_count && cached_i <= INT_MAX && cached_j <= INT_MAX) {
+      md->ci_cached_sort_start[leaf_id] = (int)cached_i;
+      md->cj_cached_sort_start[leaf_id] = (int)cached_j;
+    }
+#endif
+
     leaf_sort->ci_sort_start = ci_sort_start;
     leaf_sort->ci_sort_count = cii_count;
     leaf_sort->cj_sort_start = cj_sort_start;

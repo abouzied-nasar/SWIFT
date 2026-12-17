@@ -28,7 +28,7 @@ extern "C" {
 #endif
 
 #include "gpu_pack_metadata.h"
-
+#include "error.h"
 #include <stdlib.h>
 
 /**
@@ -57,12 +57,20 @@ void gpu_pack_metadata_init(struct gpu_pack_metadata *md,
   md->leaf_sid =
       (int *)malloc(params->leaf_buffer_size * sizeof(int));
 
+  /* Keep persistent sorting offsets in host-only metadata so the layout of
+   * gpu_leaf_sort_metadata and the existing GPU kernels stays unchanged */
+  md->ci_cached_sort_start = (int *)malloc(leaf_buffer_size * sizeof(int));
+  md->cj_cached_sort_start = (int *)malloc(leaf_buffer_size * sizeof(int));
+  if (!md->ci_cached_sort_start || !md->cj_cached_sort_start) error("Unable to allocate persistent sorting offset metadata");
+
   md->leaf_rshift =
       (double *)malloc(params->leaf_buffer_size * sizeof(double));
 
   /*Be a good boy and init!*/
   for (int i = 0; i < params->leaf_buffer_size; i++) {
     md->leaf_sid[i] = -1;
+    md->ci_cached_sort_start[i] = -1;
+    md->cj_cached_sort_start[i] = -1;
     md->leaf_rshift[i] = 0.0;
   }
 
@@ -215,6 +223,8 @@ void gpu_pack_metadata_free(struct gpu_pack_metadata *md) {
   free((void *)md->bundle_first_part);
   free((void *)md->hash_table.entry);
   free((void *)md->leaf_sid);
+  free((void *)md->ci_cached_sort_start);
+  free((void *)md->cj_cached_sort_start);
   free((void *)md->leaf_rshift);
 }
 

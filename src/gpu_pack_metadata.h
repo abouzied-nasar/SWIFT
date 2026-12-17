@@ -60,6 +60,11 @@ struct gpu_pack_metadata {
    * Value to set for self computations is -1 as we do not need to sort */
   int *leaf_sid;
 
+  /* CPU-only persistent sorting offsets for each packed pair leaf
+   * These are never copied to CUDA kernels in P17.7 */
+  int *ci_cached_sort_start;
+  int *cj_cached_sort_start;
+
   /* Periodic shifts projected onto runner_shift[leaf_sid].
    * Self computations use 0 as no shift necessary */
   double *leaf_rshift;
