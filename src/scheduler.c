@@ -2782,7 +2782,12 @@ void scheduler_enqueue(struct scheduler *s, struct task *t) {
     queue_insert(&s->queues[qid], t);
 
 #if defined(WITH_CUDA) || defined(WITH_HIP)
-    /* A. Nasar: Increment counters required for the pack tasks */
+    /* Track sort-offloads in the same queue-local accounting used by GPU
+     * computations. Stealing transfers this counter to the new queue */
+#ifdef WITH_CUDA
+    if (t->type == task_type_sort_offload) atomic_inc(&s->queues[qid].gpu_tasks_left[gpu_task_type_sort_offload]);
+    else
+#endif
     if (t->subtype == task_subtype_gpu_density) {
       atomic_inc(&s->queues[qid].gpu_tasks_left[gpu_task_type_hydro_density]);
     } else if (t->subtype == task_subtype_gpu_force) {
@@ -2935,8 +2940,7 @@ void scheduler_check_deadlock(struct scheduler *s) {
  *
  * @return A pointer to a #task or @c NULL if there are no available tasks.
  */
-struct task *scheduler_gettask(struct scheduler *s, int qid,
-                               const struct task *prev) {
+static struct task *scheduler_gettask_internal(struct scheduler *s, int qid, const struct task *prev, int allow_sleep) {
   struct task *res = NULL;
   const int nr_queues = s->nr_queues;
   unsigned int seed = qid;
@@ -2948,8 +2952,9 @@ struct task *scheduler_gettask(struct scheduler *s, int qid,
 #if defined(WITH_CUDA) || defined(WITH_HIP)
   struct queue *q = &s->queues[qid];
 #endif
-  /* Loop as long as there are tasks... */
-  while (s->waiting > 0 && res == NULL) {
+  /* Nonblocking calls attempt the normal queue and stealing paths once */
+  int attempts = 0;
+  while (s->waiting > 0 && res == NULL && (allow_sleep || attempts++ == 0)) {
     /* Try more than once before sleeping. */
     for (int tries = 0; res == NULL && s->waiting && tries < scheduler_maxtries;
          tries++) {
@@ -3017,9 +3022,9 @@ struct task *scheduler_gettask(struct scheduler *s, int qid,
 
 /* If we failed, take a short nap. */
 #ifdef WITH_MPI
-    if (res == NULL && qid > 1)
+    if (allow_sleep && res == NULL && qid > 1)
 #else
-    if (res == NULL)
+    if (allow_sleep && res == NULL)
 #endif
     {
       pthread_mutex_lock(&s->sleep_mutex);
@@ -3044,6 +3049,30 @@ struct task *scheduler_gettask(struct scheduler *s, int qid,
 
   /* No milk today. */
   return res;
+}
+
+/**
+ * @brief Fetch a task, sleeping when necessary until scheduler progress
+ *
+ * @param s Scheduler
+ * @param qid Preferred queue
+ * @param prev Previous task
+ * @return Next task or NULL when no tasks remain
+ */
+struct task *scheduler_gettask(struct scheduler *s, int qid, const struct task *prev) {
+  return scheduler_gettask_internal(s, qid, prev, 1);
+}
+
+/**
+ * @brief Try fetching a task without sleeping on scheduler dependencies
+ *
+ * @param s Scheduler
+ * @param qid Preferred queue
+ * @param prev Previous task
+ * @return A ready task or NULL if none is immediately available
+ */
+struct task *scheduler_trygettask(struct scheduler *s, int qid, const struct task *prev) {
+  return scheduler_gettask_internal(s, qid, prev, 0);
 }
 
 /**

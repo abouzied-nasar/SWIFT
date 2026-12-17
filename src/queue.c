@@ -311,6 +311,10 @@ struct task *queue_gettask(struct queue *q, const struct task *prev,
 
 static inline int task_get_gpu_task_type(const struct task *t) {
 
+#ifdef WITH_CUDA
+  if (t->type == task_type_sort_offload) return gpu_task_type_sort_offload;
+#endif
+
   switch (t->subtype) {
 
     case task_subtype_gpu_density:

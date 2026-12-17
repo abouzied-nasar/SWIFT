@@ -301,13 +301,17 @@ void *runner_main_cuda(void *data) {
       /* If there's no old task, try to get a new one. */
       if (t == NULL) {
 
-        /* P17.5 safety flush: never sleep in scheduler_gettask while holding
-         * unfinished sort-offload tasks. P17.6 will improve partial batching */
-        if (offload && sort_pack.nr_tasks) runner_gpu_sort_finish_batch(sched, &sort_pack);
-
-        /* Get the task. */
+        /* Continue accumulating work while the scheduler has ready tasks
+         * If no task is immediately available, flush pending sorting data
+         * before entering the blocking scheduler path */
         TIMER_TIC
-        t = scheduler_gettask(sched, qid, prev);
+        if (offload && sort_pack.nr_tasks) {
+          t = scheduler_trygettask(sched, qid, prev);
+          if (t == NULL) {
+            runner_gpu_sort_finish_batch(sched, &sort_pack);
+            t = scheduler_gettask(sched, qid, prev);
+          }
+        } else t = scheduler_gettask(sched, qid, prev);
         TIMER_TOC(timer_gettask);
 
         /* Did I get anything? */
@@ -628,15 +632,22 @@ void *runner_main_cuda(void *data) {
                   taskID_names[t->type], subtaskID_names[t->subtype]);
           break;
 
-        case task_type_sort_offload:
-          /* Pack only when the timestep uses GPU offloading */
+        case task_type_sort_offload: {
+          /* Pack the complete super-cell before making its task eligible for
+           * completion. The counter counts tasks yet to be processed, not
+           * transfers or outstanding scheduler dependencies */
           if (offload) {
-            /* Never split the sorting data of one super-cell between batches */
             if (gpu_sort_pack_cell(&sort_pack, ci)) error("Failed to pack CPU hydro sorting data");
             if (gpu_sort_pack_add_task(&sort_pack, t)) error("Failed to retain sort-offload task");
-            if (sort_pack.leaf_count >= (size_t)gpu_pack_params.pack_size) runner_gpu_sort_finish_batch(sched, &sort_pack);
           }
+
+          /* queue_stealtask transfers ownership of this counter to qid
+           * Decrement even for the CPU fallback so it cannot remain stale */
+          const int remaining = atomic_dec(&sched->queues[qid].gpu_tasks_left[gpu_task_type_sort_offload]) - 1;
+          if (remaining < 0) error("Negative sort-offload task counter");
+          if (offload && (sort_pack.leaf_count >= (size_t)gpu_pack_params.pack_size || remaining == 0)) runner_gpu_sort_finish_batch(sched, &sort_pack);
           break;
+        }
         case task_type_sort:
           /* Cleanup only if any of the indices went stale. */
           runner_do_hydro_sort(

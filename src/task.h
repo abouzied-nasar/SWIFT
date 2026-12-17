@@ -219,6 +219,7 @@ enum gpu_task_type {
   gpu_task_type_hydro_density,
   gpu_task_type_hydro_gradient,
   gpu_task_type_hydro_force,
+  gpu_task_type_sort_offload,
   gpu_task_type_count,
 };
 
