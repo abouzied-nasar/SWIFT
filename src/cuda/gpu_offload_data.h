@@ -121,6 +121,9 @@ struct gpu_offload_data {
     struct gpu_leaf_sort_metadata *leaf_sort_metadata;
     /* Device copy of the sort metadata for each leaf computation */
     struct gpu_leaf_sort_metadata *d_leaf_sort_metadata;
+    /* Separate host staging and device metadata for cached CPU sorts */
+    struct gpu_cached_leaf_sort_metadata *cached_leaf_sort_metadata;
+    struct gpu_cached_leaf_sort_metadata *d_cached_leaf_sort_metadata;
     /* P9 per-runner target pruning and exact block scheduling scratch */
     struct gpu_target_pruning_reach *target_reaches;
     struct gpu_target_pruning_reach *d_target_reaches;

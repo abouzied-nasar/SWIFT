@@ -40,6 +40,11 @@ extern "C" {
 #include <stdio.h>
 #include <cfloat>
 
+/* Convert a cell-local CPU sorting index into a packed GPU particle index */
+__device__ __forceinline__ int gpu_cached_sort_particle_index(const int cell_packed_start, const int local_index) {
+  return cell_packed_start + local_index;
+}
+
 /**
  * @brief Naive kernel computing the density interactions of a single particle
  * assigning one CUDA thread to each particle in cell i and looping over cell j
@@ -808,7 +813,12 @@ __global__ void cuda_kernel_density(
     const int4 *__restrict__ d_block_leaf_id,
     const struct gpu_sort_entry *__restrict__ d_sort_entries,
     const struct gpu_leaf_sort_metadata *__restrict__ d_leaf_sort_metadata,
+    const struct gpu_sort_entry *__restrict__ d_cached_sort_entries,
+    const struct gpu_cached_leaf_sort_metadata *__restrict__ d_cached_leaf_sort_metadata,
     const double3 space_dim, const int tester_param) {
+  /* The legacy sort buffer remains active until cached sorting is enabled */
+  (void)d_cached_sort_entries;
+  (void)d_cached_leaf_sort_metadata;
 
   /* Grab handles for path decision making parameters*/
   const int min_count_ratio_for_source_parallel(DENSITY_CELL_COUNT_RATIO), min_blocks_for_source_parallel(tester_param), min_blocks_for_target_parallel(MIN_TARGET_BLOCKS);
@@ -1855,7 +1865,12 @@ __global__ void cuda_kernel_gradient(
     const int4 *__restrict__ d_block_leaf_id,
     const struct gpu_sort_entry *__restrict__ d_sort_entries,
     const struct gpu_leaf_sort_metadata *__restrict__ d_leaf_sort_metadata,
+    const struct gpu_sort_entry *__restrict__ d_cached_sort_entries,
+    const struct gpu_cached_leaf_sort_metadata *__restrict__ d_cached_leaf_sort_metadata,
     const double3 space_dim, const int tester_param) {
+  /* The legacy sort buffer remains active until cached sorting is enabled */
+  (void)d_cached_sort_entries;
+  (void)d_cached_leaf_sort_metadata;
 
 
   /* Grab handles for path decision making parameters*/
@@ -2883,7 +2898,12 @@ __global__ void cuda_kernel_force(
     const int4 *__restrict__ d_block_leaf_id,
     const struct gpu_sort_entry *__restrict__ d_sort_entries,
     const struct gpu_leaf_sort_metadata *__restrict__ d_leaf_sort_metadata,
+    const struct gpu_sort_entry *__restrict__ d_cached_sort_entries,
+    const struct gpu_cached_leaf_sort_metadata *__restrict__ d_cached_leaf_sort_metadata,
     const double3 space_dim, const int tester_param) {
+  /* The legacy sort buffer remains active until cached sorting is enabled */
+  (void)d_cached_sort_entries;
+  (void)d_cached_leaf_sort_metadata;
 
   /*TODO: Refactor this as it is repeated in all kernels*/
   /*FROM HERE*************************************************************/

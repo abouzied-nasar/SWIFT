@@ -29,6 +29,7 @@ extern "C" {
 
 /* Device job descriptors are defined in gpu_direction_projection.cuh */
 struct gpu_direction_projection_job;
+struct gpu_cached_leaf_sort_metadata;
 
 cudaError_t gpu_launch_compact_block_schedule(const int *leaf_block_counts,
     const int *leaf_corner_flags, const int *self_block_counts,
@@ -60,6 +61,8 @@ void gpu_launch_density(
     const int4* __restrict__ d_block_leaf_id,
     const struct gpu_sort_entry* __restrict__ d_sort_entries,
     const struct gpu_leaf_sort_metadata* __restrict__ d_leaf_sort_metadata,
+    const struct gpu_sort_entry *__restrict__ d_cached_sort_entries,
+    const struct gpu_cached_leaf_sort_metadata *__restrict__ d_cached_leaf_sort_metadata,
     const double3 space_dim,
     cudaStream_t stream, const int tester_param);
 void gpu_launch_gradient(
@@ -71,6 +74,8 @@ void gpu_launch_gradient(
     const int4* __restrict__ d_block_leaf_id,
     const struct gpu_sort_entry* __restrict__ d_sort_entries,
     const struct gpu_leaf_sort_metadata* __restrict__ d_leaf_sort_metadata,
+    const struct gpu_sort_entry *__restrict__ d_cached_sort_entries,
+    const struct gpu_cached_leaf_sort_metadata *__restrict__ d_cached_leaf_sort_metadata,
     const double3 space_dim,
     cudaStream_t stream, const int tester_param);
 void gpu_launch_force(
@@ -82,6 +87,8 @@ void gpu_launch_force(
     const int4* __restrict__ d_block_leaf_id,
     const struct gpu_sort_entry* __restrict__ d_sort_entries,
     const struct gpu_leaf_sort_metadata* __restrict__ d_leaf_sort_metadata,
+    const struct gpu_sort_entry *__restrict__ d_cached_sort_entries,
+    const struct gpu_cached_leaf_sort_metadata *__restrict__ d_cached_leaf_sort_metadata,
     const double3 space_dim,
     cudaStream_t stream, const int tester_param);
 

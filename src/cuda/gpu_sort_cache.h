@@ -38,6 +38,13 @@ int gpu_sort_cache_publish(const struct gpu_sort_cache_batch *batch, const struc
 /* CPU-side lookup for subsequent GPU leaf metadata packing */
 int gpu_sort_cache_lookup(const struct cell *cell, int sid, size_t *offset, int *count);
 
+/**
+ * @brief Return the device pointer for the persistent sorting pool
+ *
+ * @return Device pointer, or NULL before initialization
+ */
+const void *gpu_sort_cache_device_entries(void);
+
 /* Reset bookkeeping at the verified step boundary, without clearing GPU memory */
 void gpu_sort_cache_reset(void);
 

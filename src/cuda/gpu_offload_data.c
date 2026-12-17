@@ -32,6 +32,7 @@ extern "C" {
 
 #include "cuda_config.h"
 
+#include "error.h"
 #include "task.h"
 
 #include <cuda.h>
@@ -181,6 +182,13 @@ void gpu_data_buffers_init(struct gpu_offload_data *buf,
       sort_buffer_size * sizeof(struct gpu_sort_entry));
   swift_assert(cu_error == cudaSuccess);
 
+  /* Match the leaf capacity and lifetime of the existing sort metadata */
+  const size_t cached_metadata_bytes = (size_t)params->leaf_buffer_size * sizeof(struct gpu_cached_leaf_sort_metadata);
+  cu_error = cudaMallocHost((void **)&buf->gpu_md.cached_leaf_sort_metadata, cached_metadata_bytes);
+  if (cu_error != cudaSuccess) error("CUDA cached leaf sort host allocation failed: %s", cudaGetErrorString(cu_error));
+  cu_error = cudaMalloc((void **)&buf->gpu_md.d_cached_leaf_sort_metadata, cached_metadata_bytes);
+  if (cu_error != cudaSuccess) error("CUDA cached leaf sort device allocation failed: %s", cudaGetErrorString(cu_error));
+
   /* Allocate device memory for the sort metadata of each leaf computation */
   cu_error = cudaMalloc(
       (void **)&buf->gpu_md.d_leaf_sort_metadata,
@@ -285,6 +293,11 @@ void gpu_data_buffers_free(struct gpu_offload_data *buf) {
 
   cu_error = cudaFree(buf->gpu_md.d_sort_entries);
   swift_assert(cu_error == cudaSuccess);
+
+  cu_error = cudaFreeHost(buf->gpu_md.cached_leaf_sort_metadata);
+  if (cu_error != cudaSuccess) error("CUDA cached leaf sort host free failed: %s", cudaGetErrorString(cu_error));
+  cu_error = cudaFree(buf->gpu_md.d_cached_leaf_sort_metadata);
+  if (cu_error != cudaSuccess) error("CUDA cached leaf sort device free failed: %s", cudaGetErrorString(cu_error));
 
   cu_error = cudaFree(buf->gpu_md.d_leaf_sort_metadata);
   swift_assert(cu_error == cudaSuccess);

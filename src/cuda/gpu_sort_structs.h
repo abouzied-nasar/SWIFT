@@ -32,6 +32,14 @@ struct gpu_leaf_sort_metadata {
   float max_reach;
 };
 
+/* CPU-generated sorting offsets are separate from the active GPU metadata */
+struct gpu_cached_leaf_sort_metadata {
+  int ci_sort_start;
+  int cj_sort_start;
+  int ci_packed_start;
+  int cj_packed_start;
+};
+
 /* Candidate density target ranges for one pair leaf */
 struct gpu_sorted_pair_range {
   /* First candidate position in ci's sorted list */

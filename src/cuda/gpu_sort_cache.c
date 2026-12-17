@@ -162,3 +162,15 @@ void gpu_sort_cache_destroy(void) {
   sort_metadata_used = 0;
   pthread_mutex_unlock(&sort_cache_mutex);
 }
+
+/**
+ * @brief Return the fixed device allocation for the current cache lifetime
+ *
+ * @return Device pointer, or NULL when the cache is not initialized
+ */
+const void *gpu_sort_cache_device_entries(void) {
+  pthread_mutex_lock(&sort_cache_mutex);
+  const void *entries = gpu_sort_entries;
+  pthread_mutex_unlock(&sort_cache_mutex);
+  return entries;
+}

@@ -820,6 +820,21 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
         r->cpuid, leaves_packed,
         md->params.cell_start_end_buffer_size);
 
+  /* Stage the cached metadata separately without changing the active sort path */
+  if (leaves_packed > md->params.leaf_buffer_size) error("Cached GPU leaf sort metadata capacity exceeded: %d > %d", leaves_packed, md->params.leaf_buffer_size);
+  const struct gpu_sort_entry *d_cached_sort_entries = gpu_sort_cache_device_entries();
+  for (int leaf = 0; leaf < leaves_packed; leaf++) {
+    struct gpu_cached_leaf_sort_metadata *cached = &gpu_md->cached_leaf_sort_metadata[leaf];
+    *cached = (struct gpu_cached_leaf_sort_metadata){-1, -1, -1, -1};
+    if (d_cached_sort_entries == NULL || md->ci_cached_sort_start[leaf] < 0 || md->cj_cached_sort_start[leaf] < 0) continue;
+    cached->ci_sort_start = md->ci_cached_sort_start[leaf];
+    cached->cj_sort_start = md->cj_cached_sort_start[leaf];
+    cached->ci_packed_start = gpu_md->cell_i_j_start_end[leaf].x;
+    cached->cj_packed_start = gpu_md->cell_i_j_start_end[leaf].z;
+  }
+  cu_error = cudaMemcpyAsync(gpu_md->d_cached_leaf_sort_metadata, gpu_md->cached_leaf_sort_metadata, (size_t)leaves_packed * sizeof(struct gpu_cached_leaf_sort_metadata), cudaMemcpyHostToDevice, stream[0]);
+  if (cu_error != cudaSuccess) error("CUDA cached leaf sort metadata copy failed: %s", cudaGetErrorString(cu_error));
+
   /* Build unique cell-direction jobs from the existing packed leaf metadata
    * CPU target pruning still determines the current block schedule */
 #ifdef SWIFT_GPU_SORT_REUSE_TRACE
@@ -962,7 +977,7 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
     if (n_blocks > 0) gpu_launch_density(buf->d_parts_send_d, buf->d_parts_recv_d, d_a, d_H,
         n_blocks, gpu_md->d_cell_i_j_start_end,
         gpu_md->d_block_leaf_id, gpu_md->d_sort_entries, gpu_md->d_leaf_sort_metadata,
-        space_dim, stream[0], tester_param);
+        d_cached_sort_entries, gpu_md->d_cached_leaf_sort_metadata, space_dim, stream[0], tester_param);
 
     /*"The wheel is come full circle; I am here"
      *  Results are ready to copy back to CPU BUFFERS */
@@ -1035,7 +1050,8 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
     if (n_blocks > 0) gpu_launch_gradient(buf->d_parts_send_g, buf->d_parts_recv_g, d_a, d_H,
           n_blocks, gpu_md->d_cell_i_j_start_end,
           gpu_md->d_block_leaf_id, gpu_md->d_sort_entries,
-          gpu_md->d_leaf_sort_metadata, space_dim, stream[0], tester_param);
+          gpu_md->d_leaf_sort_metadata,
+        d_cached_sort_entries, gpu_md->d_cached_leaf_sort_metadata, space_dim, stream[0], tester_param);
 
       /*"The wheel is come full circle; I am here"
        *  Results are ready to copy back to CPU BUFFERS */
@@ -1110,7 +1126,8 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
     if (n_blocks > 0) gpu_launch_force(buf->d_parts_send_f, buf->d_parts_recv_f, d_a, d_H,
         n_blocks, gpu_md->d_cell_i_j_start_end,
         gpu_md->d_block_leaf_id, gpu_md->d_sort_entries,
-        gpu_md->d_leaf_sort_metadata, space_dim, stream[0], tester_param);
+        gpu_md->d_leaf_sort_metadata,
+        d_cached_sort_entries, gpu_md->d_cached_leaf_sort_metadata, space_dim, stream[0], tester_param);
 
     /*"The wheel is come full circle; I am here."
      * Copy results back to CPU BUFFERS */
