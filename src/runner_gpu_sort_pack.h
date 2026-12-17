@@ -8,7 +8,7 @@
 #include "cell.h"
 #include "sort_part.h"
 
-/* Runner-private staging; no device transfers in P17.2 */
+/* Runner-private CPU staging; transfers are performed by runner_gpu_sort_transfer.h */
 struct gpu_sort_pack_entry {
   const struct cell *cell;
   int sid;
@@ -23,21 +23,46 @@ struct gpu_sort_pack_batch {
   struct gpu_sort_pack_entry *entries;
   size_t nr_entries;
   size_t entries_capacity;
+  size_t leaf_count;
 };
 
+/**
+ * @brief Initialize an empty runner-private sorting batch
+ *
+ * @param b Batch to initialize
+ */
 static inline void gpu_sort_pack_init(struct gpu_sort_pack_batch *b) { memset(b, 0, sizeof(*b)); }
 
+/**
+ * @brief Discard the current batch contents without releasing its capacity
+ *
+ * @param b Batch whose contents have already been transferred
+ */
 static inline void gpu_sort_pack_reset(struct gpu_sort_pack_batch *b) {
   b->count = 0;
   b->nr_entries = 0;
+  b->leaf_count = 0;
 }
 
+/**
+ * @brief Release the runner-private CPU sorting buffers
+ *
+ * @param b Batch to release
+ */
 static inline void gpu_sort_pack_free(struct gpu_sort_pack_batch *b) {
   free(b->data);
   free(b->entries);
   memset(b, 0, sizeof(*b));
 }
 
+/**
+ * @brief Grow CPU staging buffers to accommodate the requested entries
+ *
+ * @param b Runner-private batch
+ * @param n Required number of sorting entries
+ * @param entries Required number of cell-direction descriptors
+ * @return 0 on success, -1 on allocation or size overflow
+ */
 static inline int gpu_sort_pack_reserve(struct gpu_sort_pack_batch *b, size_t n, size_t entries) {
   if (n > SIZE_MAX / sizeof(struct sort_entry) || entries > SIZE_MAX / sizeof(struct gpu_sort_pack_entry)) return -1;
   if (n > b->capacity) {
@@ -59,6 +84,13 @@ static inline int gpu_sort_pack_reserve(struct gpu_sort_pack_batch *b, size_t n,
   return 0;
 }
 
+/**
+ * @brief Recursively pack all available sorting directions of a cell subtree
+ *
+ * @param b Runner-private batch
+ * @param c Root cell of the subtree to pack
+ * @return 0 on success, -1 on allocation or inconsistent sort data
+ */
 static inline int gpu_sort_pack_cell(struct gpu_sort_pack_batch *b, const struct cell *c) {
   const uint16_t mask = c->hydro.sorted & c->hydro.sort_allocated & 0x1fff;
   const size_t count = (size_t)c->hydro.count + 1;
@@ -71,7 +103,11 @@ static inline int gpu_sort_pack_cell(struct gpu_sort_pack_batch *b, const struct
     b->entries[b->nr_entries++] = (struct gpu_sort_pack_entry){c, sid, c->hydro.count, b->count};
     b->count += count;
   }
-  if (c->split) for (int k = 0; k < 8; k++) if (c->progeny[k]) if (gpu_sort_pack_cell(b, c->progeny[k])) return -1;
+  if (c->split) {
+    int has_children = 0;
+    for (int k = 0; k < 8; k++) if (c->progeny[k]) { has_children = 1; if (gpu_sort_pack_cell(b, c->progeny[k])) return -1; }
+    if (!has_children) b->leaf_count++;
+  } else b->leaf_count++;
   return 0;
 }
 

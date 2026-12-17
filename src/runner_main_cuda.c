@@ -71,6 +71,8 @@ extern "C" {
 #define FUNCTION_TASK_LOOP TASK_LOOP_DENSITY
 #include "runner_doiact_hydro.h"
 #include "runner_gpu_sort_pack.h"
+#include "runner_gpu_sort_transfer.h"
+#include "cuda/gpu_sort_cache.h"
 #include "runner_doiact_undef.h"
 
 /* Import the gradient loop functions (if required). */
@@ -219,6 +221,18 @@ void *runner_main_cuda(void *data) {
   /* Tell me how much memory we're using. */
   gpu_print_free_mem(e, r->cpuid);
 
+  /* The shared cache is allocated once after every runner has allocated its
+   * density, gradient and force buffers. Keep the sorting pool within a
+   * conservative fraction of the remaining device memory */
+  if (r->cpuid == 0) {
+    size_t free_bytes, total_bytes;
+    if (cudaMemGetInfo(&free_bytes, &total_bytes) != cudaSuccess) error("Unable to query GPU sorting cache memory");
+    const size_t sort_entries = (free_bytes / 10) / sizeof(struct gpu_sort_entry);
+    const size_t sort_records = sort_entries / 16;
+    if (gpu_sort_cache_init(sort_entries, sort_records)) error("Unable to initialize shared GPU sorting cache");
+  }
+  swift_barrier_wait(&(e->gpu_barrier));
+
   struct gpu_sort_pack_batch sort_pack;
   gpu_sort_pack_init(&sort_pack);
 
@@ -240,6 +254,10 @@ void *runner_main_cuda(void *data) {
     offload = runner_GPU_offload_switch(r, sched, e, &gpu_buf_dens, /*timer off 0, on 1*/1);
     e->gpu_used = offload;
 
+    /* All GPU work from the previous step is complete at this barrier
+     * Reset only the shared allocation counters, not the device memory */
+    if (r->cpuid == 0) gpu_sort_cache_reset();
+    swift_barrier_wait(&(e->gpu_barrier));
     gpu_sort_pack_reset(&sort_pack);
     gpu_data_buffers_init_step(&gpu_buf_dens);
     gpu_data_buffers_init_step(&gpu_buf_grad);
@@ -591,7 +609,14 @@ void *runner_main_cuda(void *data) {
 
         case task_type_sort_offload:
           /* Pack only when the timestep uses GPU offloading */
-          if (offload && gpu_sort_pack_cell(&sort_pack, ci)) error("Failed to pack CPU hydro sorting data");
+          if (offload) {
+            /* Never split the sorting data of one super-cell between batches */
+            if (gpu_sort_pack_cell(&sort_pack, ci)) error("Failed to pack CPU hydro sorting data");
+            if (sort_pack.leaf_count >= (size_t)gpu_pack_params.pack_size) {
+              if (sort_pack.nr_entries && runner_gpu_sort_transfer_batch(&sort_pack)) error("Failed to upload CPU sorting batch");
+              gpu_sort_pack_reset(&sort_pack);
+            }
+          }
           break;
         case task_type_sort:
           /* Cleanup only if any of the indices went stale. */
@@ -902,10 +927,20 @@ void *runner_main_cuda(void *data) {
         t = scheduler_done(sched, t);
       }
     } /* Loop while there are tasks */
+
+    /* Flush the final incomplete batch before the next simulation step */
+    if (offload && sort_pack.nr_entries) {
+      if (runner_gpu_sort_transfer_batch(&sort_pack)) error("Failed to upload final CPU sorting batch");
+      gpu_sort_pack_reset(&sort_pack);
+    }
 #ifdef CUDA_PROFILER
     if (step == 4) cudaProfilerStop();
 #endif
   } /* main loop. */
+
+  swift_barrier_wait(&(e->gpu_barrier));
+  if (r->cpuid == 0) gpu_sort_cache_destroy();
+  swift_barrier_wait(&(e->gpu_barrier));
 
   /* Release the bytes back into the wilderness */
   gpu_sort_pack_free(&sort_pack);

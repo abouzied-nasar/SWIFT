@@ -20,6 +20,13 @@ static size_t sort_entries_used = 0;
 static size_t sort_metadata_used = 0;
 
 /* Allocate a single device pool and a CPU metadata array */
+/**
+ * @brief Allocate shared GPU sorting storage and host metadata
+ *
+ * @param entry_capacity Maximum sorting entries in the device pool
+ * @param metadata_capacity Maximum cell-direction records
+ * @return 0 on success, -1 on failure
+ */
 int gpu_sort_cache_init(size_t entry_capacity, size_t metadata_capacity) {
   if (!entry_capacity || !metadata_capacity || entry_capacity > SIZE_MAX / sizeof(struct gpu_sort_entry) || metadata_capacity > SIZE_MAX / sizeof(struct gpu_sort_cache_slot)) return -1;
   pthread_mutex_lock(&sort_cache_mutex);
@@ -39,6 +46,14 @@ int gpu_sort_cache_init(size_t entry_capacity, size_t metadata_capacity) {
 }
 
 /* The mutex protects only counters, not packing or transfers */
+/**
+ * @brief Reserve disjoint sorting and metadata regions for one runner batch
+ *
+ * @param entries Number of sorting entries including sentinels
+ * @param count Number of cell-direction records
+ * @param batch Output reservation
+ * @return 0 on success, -1 if the pool is unavailable or exhausted
+ */
 int gpu_sort_cache_reserve(size_t entries, size_t count, struct gpu_sort_cache_batch *batch) {
   if (!entries || !count || !batch) return -1;
   pthread_mutex_lock(&sort_cache_mutex);
@@ -50,6 +65,12 @@ int gpu_sort_cache_reserve(size_t entries, size_t count, struct gpu_sort_cache_b
   return 0;
 }
 
+/**
+ * @brief Get the device address of a reserved sorting batch
+ *
+ * @param batch Batch reservation
+ * @return Device pointer, or NULL if the range is invalid
+ */
 void *gpu_sort_cache_destination(const struct gpu_sort_cache_batch *batch) {
   if (!batch) return NULL;
   pthread_mutex_lock(&sort_cache_mutex);
@@ -60,6 +81,13 @@ void *gpu_sort_cache_destination(const struct gpu_sort_cache_batch *batch) {
 }
 
 /* A single lock ensures no reader observes a partially published batch */
+/**
+ * @brief Publish a complete batch after its host-to-device copy finishes
+ *
+ * @param batch Batch reservation
+ * @param records Cell-direction records with absolute pool offsets
+ * @return 0 on success, -1 for invalid or duplicate records
+ */
 int gpu_sort_cache_publish(const struct gpu_sort_cache_batch *batch, const struct gpu_sort_cache_record *records) {
   if (!batch || !records || !batch->sort_entries || !batch->metadata_count) return -1;
   pthread_mutex_lock(&sort_cache_mutex);
@@ -79,6 +107,15 @@ int gpu_sort_cache_publish(const struct gpu_sort_cache_batch *batch, const struc
 }
 
 /* This lookup runs on the CPU; kernels receive offsets in leaf metadata */
+/**
+ * @brief Find a published cell-direction sorting array on the CPU
+ *
+ * @param cell Cell owning the sorting array
+ * @param sid Sorting direction
+ * @param offset Output offset in sorting entries
+ * @param count Output number of particles excluding sentinel
+ * @return 0 if found, -1 otherwise
+ */
 int gpu_sort_cache_lookup(const struct cell *cell, int sid, size_t *offset, int *count) {
   if (!cell || sid < 0 || sid >= 13 || !offset || !count) return -1;
   pthread_mutex_lock(&sort_cache_mutex);
@@ -95,6 +132,11 @@ int gpu_sort_cache_lookup(const struct cell *cell, int sid, size_t *offset, int 
 }
 
 /* The SWIFT step boundary must guarantee that no previous kernel is running */
+/**
+ * @brief Invalidate step-local sorting data without reallocating GPU memory
+ *
+ * The caller must guarantee all runners and GPU consumers have finished
+ */
 void gpu_sort_cache_reset(void) {
   pthread_mutex_lock(&sort_cache_mutex);
   for (size_t i = 0; i < sort_metadata_used; i++) sort_metadata[i].published = 0;
@@ -103,6 +145,11 @@ void gpu_sort_cache_reset(void) {
   pthread_mutex_unlock(&sort_cache_mutex);
 }
 
+/**
+ * @brief Release shared sorting storage at shutdown
+ *
+ * The caller must guarantee all runners and GPU consumers have finished
+ */
 void gpu_sort_cache_destroy(void) {
   pthread_mutex_lock(&sort_cache_mutex);
   if (gpu_sort_entries) cudaFree(gpu_sort_entries);
