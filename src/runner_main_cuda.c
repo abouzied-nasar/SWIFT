@@ -70,6 +70,7 @@ extern "C" {
 #define FUNCTION density
 #define FUNCTION_TASK_LOOP TASK_LOOP_DENSITY
 #include "runner_doiact_hydro.h"
+#include "runner_gpu_sort_pack.h"
 #include "runner_doiact_undef.h"
 
 /* Import the gradient loop functions (if required). */
@@ -218,6 +219,9 @@ void *runner_main_cuda(void *data) {
   /* Tell me how much memory we're using. */
   gpu_print_free_mem(e, r->cpuid);
 
+  struct gpu_sort_pack_batch sort_pack;
+  gpu_sort_pack_init(&sort_pack);
+
   /* Main loop. */
   while (1) {
 
@@ -236,6 +240,7 @@ void *runner_main_cuda(void *data) {
     offload = runner_GPU_offload_switch(r, sched, e, &gpu_buf_dens, /*timer off 0, on 1*/1);
     e->gpu_used = offload;
 
+    gpu_sort_pack_reset(&sort_pack);
     gpu_data_buffers_init_step(&gpu_buf_dens);
     gpu_data_buffers_init_step(&gpu_buf_grad);
     gpu_data_buffers_init_step(&gpu_buf_forc);
@@ -585,7 +590,8 @@ void *runner_main_cuda(void *data) {
           break;
 
         case task_type_sort_offload:
-          /* P17.1 only establishes dependencies, offloading follows later */
+          /* Pack only when the timestep uses GPU offloading */
+          if (offload && gpu_sort_pack_cell(&sort_pack, ci)) error("Failed to pack CPU hydro sorting data");
           break;
         case task_type_sort:
           /* Cleanup only if any of the indices went stale. */
@@ -902,6 +908,7 @@ void *runner_main_cuda(void *data) {
   } /* main loop. */
 
   /* Release the bytes back into the wilderness */
+  gpu_sort_pack_free(&sort_pack);
   gpu_data_buffers_free(&gpu_buf_dens);
   gpu_data_buffers_free(&gpu_buf_grad);
   gpu_data_buffers_free(&gpu_buf_forc);
