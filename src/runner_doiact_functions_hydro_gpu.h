@@ -682,7 +682,7 @@ __attribute__((always_inline)) INLINE static void pack_cell_particles_in_unique_
     const int cached_sid = md->leaf_sid[leaf_id];
     size_t cached_i, cached_j;
     int count_i, count_j;
-    if (cached_sid >= 0 && cached_sid < 13 && !gpu_sort_cache_lookup(cii, cached_sid, &cached_i, &count_i) && !gpu_sort_cache_lookup(cjj, cached_sid, &cached_j, &count_j) && count_i == cii_count && count_j == cjj_count && cached_i <= INT_MAX && cached_j <= INT_MAX) {
+    if (cached_sid >= 0 && cached_sid < 13 && !gpu_sort_cache_lookup(cii, cached_sid, &cached_i, &count_i) && !gpu_sort_cache_lookup(cjj, cached_sid, &cached_j, &count_j) && count_i == cii_count && count_j == cjj_count && cached_i <= (size_t)(INT_MAX - cii_count) && cached_j <= (size_t)(INT_MAX - cjj_count)) {
       md->ci_cached_sort_start[leaf_id] = (int)cached_i;
       md->cj_cached_sort_start[leaf_id] = (int)cached_j;
     }
@@ -850,6 +850,8 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
   for (int leaf = 0; leaf < leaves_packed; leaf++) {
     struct gpu_leaf_sort_metadata *ls = &gpu_md->leaf_sort_metadata[leaf];
     if (ls->ci_sort_count <= 0 || ls->cj_sort_count <= 0) continue;
+    /* Cached pairs need no projection or sort jobs in this batch */
+    if (gpu_cached_leaf_sort_available(d_cached_sort_entries, &gpu_md->cached_leaf_sort_metadata[leaf])) continue;
     const int sid = md->leaf_sid[leaf];
     const int unique_i = md->my_index[leaf].x;
     const int unique_j = md->my_index[leaf].y;
@@ -960,7 +962,7 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
     }
     /* GPU target pruning and exact block scheduling, ordered after sorting */
     cu_error = gpu_launch_target_pruning(gpu_md->d_sort_entries, gpu_md->d_leaf_sort_metadata,
-        gpu_md->d_target_reaches, leaves_packed, gpu_md->d_leaf_target_blocks, stream[0]);
+        gpu_md->d_target_reaches, d_cached_sort_entries, gpu_md->d_cached_leaf_sort_metadata, leaves_packed, gpu_md->d_leaf_target_blocks, stream[0]);
     if (cu_error != cudaSuccess) error("GPU target pruning failed: %s", cudaGetErrorString(cu_error));
     cu_error = gpu_launch_compact_block_schedule(gpu_md->d_leaf_target_blocks,
         gpu_md->d_leaf_corner_flags, gpu_md->d_leaf_self_blocks,
@@ -1033,7 +1035,7 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
     }
     /* GPU target pruning and exact block scheduling, ordered after sorting */
     cu_error = gpu_launch_target_pruning(gpu_md->d_sort_entries, gpu_md->d_leaf_sort_metadata,
-        gpu_md->d_target_reaches, leaves_packed, gpu_md->d_leaf_target_blocks, stream[0]);
+        gpu_md->d_target_reaches, d_cached_sort_entries, gpu_md->d_cached_leaf_sort_metadata, leaves_packed, gpu_md->d_leaf_target_blocks, stream[0]);
     if (cu_error != cudaSuccess) error("GPU target pruning failed: %s", cudaGetErrorString(cu_error));
     cu_error = gpu_launch_compact_block_schedule(gpu_md->d_leaf_target_blocks,
         gpu_md->d_leaf_corner_flags, gpu_md->d_leaf_self_blocks,
@@ -1109,7 +1111,7 @@ __attribute__((always_inline)) INLINE static void runner_gpu_launch(
     }
     /* GPU target pruning and exact block scheduling, ordered after sorting */
     cu_error = gpu_launch_target_pruning(gpu_md->d_sort_entries, gpu_md->d_leaf_sort_metadata,
-        gpu_md->d_target_reaches, leaves_packed, gpu_md->d_leaf_target_blocks, stream[0]);
+        gpu_md->d_target_reaches, d_cached_sort_entries, gpu_md->d_cached_leaf_sort_metadata, leaves_packed, gpu_md->d_leaf_target_blocks, stream[0]);
     if (cu_error != cudaSuccess) error("GPU target pruning failed: %s", cudaGetErrorString(cu_error));
     cu_error = gpu_launch_compact_block_schedule(gpu_md->d_leaf_target_blocks,
         gpu_md->d_leaf_corner_flags, gpu_md->d_leaf_self_blocks,

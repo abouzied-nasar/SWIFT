@@ -39,6 +39,7 @@ cudaError_t gpu_launch_compact_block_schedule(const int *leaf_block_counts,
 struct gpu_target_pruning_reach;
 cudaError_t gpu_launch_target_pruning(const struct gpu_sort_entry *entries,
     struct gpu_leaf_sort_metadata *leaf_sorts, const struct gpu_target_pruning_reach *reaches,
+    const struct gpu_sort_entry *cached_entries, const struct gpu_cached_leaf_sort_metadata *cached_leaves,
     int leaf_count, int *leaf_block_counts, cudaStream_t stream);
 
 cudaError_t gpu_launch_direction_sort(struct gpu_sort_entry *entries,

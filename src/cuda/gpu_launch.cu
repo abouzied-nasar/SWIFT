@@ -264,11 +264,12 @@ extern "C" cudaError_t gpu_launch_direction_sort(struct gpu_sort_entry *entries,
 /* Calculate pair target ranges on the GPU after sorting in the same stream */
 extern "C" cudaError_t gpu_launch_target_pruning(const struct gpu_sort_entry *entries,
     struct gpu_leaf_sort_metadata *leaf_sorts, const struct gpu_target_pruning_reach *reaches,
+    const struct gpu_sort_entry *cached_entries, const struct gpu_cached_leaf_sort_metadata *cached_leaves,
     int leaf_count, int *leaf_block_counts, cudaStream_t stream) {
   if (leaf_count <= 0) return cudaSuccess;
   const int threads = 128;
   gpu_prune_pair_targets<<<(leaf_count + threads - 1) / threads, threads, 0, stream>>>(
-      entries, leaf_sorts, reaches, leaf_count, GPU_THREAD_BLOCK_SIZE, leaf_block_counts);
+      entries, leaf_sorts, reaches, cached_entries, cached_leaves, leaf_count, GPU_THREAD_BLOCK_SIZE, leaf_block_counts);
   return cudaGetLastError();
 }
 

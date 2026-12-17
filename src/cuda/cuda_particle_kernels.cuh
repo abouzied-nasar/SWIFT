@@ -353,6 +353,7 @@ __device__ __forceinline__ void neighbour_interactions_density_sorted(
     const struct gpu_part_send_d *__restrict__ d_parts_send,
     struct gpu_part_recv_d *__restrict__ d_parts_recv,
     const struct gpu_sort_entry *__restrict__ d_sort_entries,
+    const int i_index_base, const int j_index_base,
     int i_sort_start, int i_sort_first, int i_sort_count,
     int j_sort_start, int j_sort_count,
     const float dx_max, const float rshift, const bool source_from_left,
@@ -386,7 +387,7 @@ __device__ __forceinline__ void neighbour_interactions_density_sorted(
   float i_sort_d = 0.f;
   if (i_in_range) {
     const struct gpu_sort_entry i_sort = d_sort_entries[i_sort_start + i_sort_id];
-    i_id = i_sort.i;
+    i_id = gpu_cached_sort_particle_index(i_index_base, i_sort.i);
     i_sort_d = i_sort.d;
   }
 
@@ -446,7 +447,7 @@ __device__ __forceinline__ void neighbour_interactions_density_sorted(
 
     for (int t = tid; t < tileCount0; t += GPU_THREAD_BLOCK_SIZE) {
       const int j_sort_id = base0 + t;
-      const int gj = d_sort_entries[j_sort_start + j_sort_id].i;
+      const int gj = gpu_cached_sort_particle_index(j_index_base, d_sort_entries[j_sort_start + j_sort_id].i);
       __pipeline_memcpy_async(&s_x_y[0 * GPU_THREAD_BLOCK_SIZE + t],
                               &d_parts_send[gj].p_data.x_y, sizeof(double2));
       __pipeline_memcpy_async(&s_z_h[0 * GPU_THREAD_BLOCK_SIZE + t],
@@ -487,7 +488,7 @@ __device__ __forceinline__ void neighbour_interactions_density_sorted(
       /*Now issue pre-fetch for next data set*/
       for (int t = tid; t < nextCnt; t += GPU_THREAD_BLOCK_SIZE) {
         const int j_sort_id = nextBase + t;
-        const int gj = d_sort_entries[j_sort_start + j_sort_id].i;
+        const int gj = gpu_cached_sort_particle_index(j_index_base, d_sort_entries[j_sort_start + j_sort_id].i);
         __pipeline_memcpy_async(&s_x_y[nextBuf * GPU_THREAD_BLOCK_SIZE + t],
                                 &d_parts_send[gj].p_data.x_y, sizeof(double2));
         __pipeline_memcpy_async(&s_z_h[nextBuf * GPU_THREAD_BLOCK_SIZE + t],
@@ -514,7 +515,7 @@ __device__ __forceinline__ void neighbour_interactions_density_sorted(
         } else {
           if (j_sort.d <= i_source_boundary) continue;
         }
-        const int j_idx = j_sort.i;
+        const int j_idx = gpu_cached_sort_particle_index(j_index_base, j_sort.i);
         /* Exclude self contribution. This happens at a later step. */
         if (j_idx == i_id) continue;
 
@@ -816,9 +817,6 @@ __global__ void cuda_kernel_density(
     const struct gpu_sort_entry *__restrict__ d_cached_sort_entries,
     const struct gpu_cached_leaf_sort_metadata *__restrict__ d_cached_leaf_sort_metadata,
     const double3 space_dim, const int tester_param) {
-  /* The legacy sort buffer remains active until cached sorting is enabled */
-  (void)d_cached_sort_entries;
-  (void)d_cached_leaf_sort_metadata;
 
   /* Grab handles for path decision making parameters*/
   const int min_count_ratio_for_source_parallel(DENSITY_CELL_COUNT_RATIO), min_blocks_for_source_parallel(tester_param), min_blocks_for_target_parallel(MIN_TARGET_BLOCKS);
@@ -832,7 +830,16 @@ __global__ void cuda_kernel_density(
   const int bid_0 = d_block_leaf_id[bid].y;
 
   /* Get the directional sort metadata for this leaf computation */
-  const struct gpu_leaf_sort_metadata leaf_sort = d_leaf_sort_metadata[leafid];
+  struct gpu_leaf_sort_metadata leaf_sort = d_leaf_sort_metadata[leafid];
+  const struct gpu_cached_leaf_sort_metadata *cached = &d_cached_leaf_sort_metadata[leafid];
+  const int use_cached = gpu_cached_leaf_sort_available(d_cached_sort_entries, cached);
+  const struct gpu_sort_entry *pair_sort_entries = use_cached ? d_cached_sort_entries : d_sort_entries;
+  if (use_cached) {
+    leaf_sort.ci_sort_start = cached->ci_sort_start;
+    leaf_sort.cj_sort_start = cached->cj_sort_start;
+  }
+  const int ci_index_base = use_cached ? cached->ci_packed_start : 0;
+  const int cj_index_base = use_cached ? cached->cj_packed_start : 0;
 
   /* Get the start and end positions of cells i and j. */
   const int4 cell_se = d_cell_i_j_start_end[leafid];
@@ -951,14 +958,14 @@ __global__ void cuda_kernel_density(
   /*Testing to see if the kernel works*/
   /* Use sorted target particles for pair interactions */
   /* Interact the reduced ci target range with the complete cj source cell */
-  neighbour_interactions_density_sorted(d_parts_send, d_parts_recv, d_sort_entries, leaf_sort.ci_sort_start,
+  neighbour_interactions_density_sorted(d_parts_send, d_parts_recv, pair_sort_entries, ci_index_base, cj_index_base, leaf_sort.ci_sort_start,
       leaf_sort.ci_first, ci_target_count, leaf_sort.cj_sort_start, leaf_sort.cj_sort_count, leaf_sort.dx_max,
       leaf_sort.rshift, true /*Source range comes from the low end of cj*/, ci_target_shift, cj_source_shift,
       b_id_local, tid);
 
   /* Repeat for the opposite interaction direction */
   /* Interact the reduced cj target range with the complete ci source cell */
-  neighbour_interactions_density_sorted(d_parts_send, d_parts_recv, d_sort_entries, leaf_sort.cj_sort_start,
+  neighbour_interactions_density_sorted(d_parts_send, d_parts_recv, pair_sort_entries, cj_index_base, ci_index_base, leaf_sort.cj_sort_start,
       0, cj_target_count, leaf_sort.ci_sort_start, leaf_sort.ci_sort_count, leaf_sort.dx_max, leaf_sort.rshift,
       false /*Source range comes from the high end of ci*/, cj_target_shift, ci_source_shift, b_id_local, tid);
   return;
@@ -1315,6 +1322,7 @@ __device__ __forceinline__ void neighbour_interactions_gradient_sorted(
     const struct gpu_part_send_g *__restrict__ d_parts_send,
     struct gpu_part_recv_g *__restrict__ d_parts_recv,
     const struct gpu_sort_entry *__restrict__ d_sort_entries,
+    const int i_index_base, const int j_index_base,
     int i_sort_start, int i_sort_first, int i_sort_count,
     int j_sort_start, int j_sort_count,
     const float dx_max, const float rshift, const bool source_from_left,
@@ -1357,7 +1365,7 @@ __device__ __forceinline__ void neighbour_interactions_gradient_sorted(
   float i_sort_d = 0.f;
   if (i_in_range) {
     const struct gpu_sort_entry i_sort = d_sort_entries[i_sort_start + i_sort_id];
-    i_id = i_sort.i;
+    i_id = gpu_cached_sort_particle_index(i_index_base, i_sort.i);
     i_sort_d = i_sort.d;
   }
 
@@ -1431,7 +1439,7 @@ __device__ __forceinline__ void neighbour_interactions_gradient_sorted(
 
     for (int t = tid; t < tileCount0; t += GPU_THREAD_BLOCK_SIZE) {
       const int j_sort_id = base0 + t;
-      const int gj = d_sort_entries[j_sort_start + j_sort_id].i;
+      const int gj = gpu_cached_sort_particle_index(j_index_base, d_sort_entries[j_sort_start + j_sort_id].i);
       __pipeline_memcpy_async(&s_x_y[0 * GPU_THREAD_BLOCK_SIZE + t],
                               &d_parts_send[gj].p_data.x_y, sizeof(double2));
       __pipeline_memcpy_async(&s_z_h[0 * GPU_THREAD_BLOCK_SIZE + t],
@@ -1477,7 +1485,7 @@ __device__ __forceinline__ void neighbour_interactions_gradient_sorted(
       /*Now issue pre-fetch for next data set*/
       for (int t = tid; t < nextCnt; t += GPU_THREAD_BLOCK_SIZE) {
         const int j_sort_id = nextBase + t;
-        const int gj = d_sort_entries[j_sort_start + j_sort_id].i;
+        const int gj = gpu_cached_sort_particle_index(j_index_base, d_sort_entries[j_sort_start + j_sort_id].i);
         __pipeline_memcpy_async(&s_x_y[nextBuf * GPU_THREAD_BLOCK_SIZE + t],
                                 &d_parts_send[gj].p_data.x_y, sizeof(double2));
         __pipeline_memcpy_async(&s_z_h[nextBuf * GPU_THREAD_BLOCK_SIZE + t],
@@ -1512,7 +1520,7 @@ __device__ __forceinline__ void neighbour_interactions_gradient_sorted(
         } else {
           if (j_sort.d <= i_source_boundary) continue;
         }
-        const int j_idx = j_sort.i;
+        const int j_idx = gpu_cached_sort_particle_index(j_index_base, j_sort.i);
         /* Exclude self contribution. This happens at a later step. */
         if (j_idx == i_id) continue;
 
@@ -1868,9 +1876,6 @@ __global__ void cuda_kernel_gradient(
     const struct gpu_sort_entry *__restrict__ d_cached_sort_entries,
     const struct gpu_cached_leaf_sort_metadata *__restrict__ d_cached_leaf_sort_metadata,
     const double3 space_dim, const int tester_param) {
-  /* The legacy sort buffer remains active until cached sorting is enabled */
-  (void)d_cached_sort_entries;
-  (void)d_cached_leaf_sort_metadata;
 
 
   /* Grab handles for path decision making parameters*/
@@ -1886,7 +1891,16 @@ __global__ void cuda_kernel_gradient(
   const int bid_0 = d_block_leaf_id[bid].y;
   const int corner_computation = d_block_leaf_id[bid].z;
   /* Get the directional sort metadata for this leaf computation */
-  const struct gpu_leaf_sort_metadata leaf_sort = d_leaf_sort_metadata[leafid];
+  struct gpu_leaf_sort_metadata leaf_sort = d_leaf_sort_metadata[leafid];
+  const struct gpu_cached_leaf_sort_metadata *cached = &d_cached_leaf_sort_metadata[leafid];
+  const int use_cached = gpu_cached_leaf_sort_available(d_cached_sort_entries, cached);
+  const struct gpu_sort_entry *pair_sort_entries = use_cached ? d_cached_sort_entries : d_sort_entries;
+  if (use_cached) {
+    leaf_sort.ci_sort_start = cached->ci_sort_start;
+    leaf_sort.cj_sort_start = cached->cj_sort_start;
+  }
+  const int ci_index_base = use_cached ? cached->ci_packed_start : 0;
+  const int cj_index_base = use_cached ? cached->cj_packed_start : 0;
 
   /* Get the start and end positions of cells i and j. */
   const int4 cell_se = d_cell_i_j_start_end[leafid];
@@ -2002,14 +2016,14 @@ __global__ void cuda_kernel_gradient(
 
   /* Use sorted target particles for pair interactions */
   /* Interact the reduced ci target range with the complete cj source cell */
-  neighbour_interactions_gradient_sorted(d_parts_send, d_parts_recv, d_sort_entries, leaf_sort.ci_sort_start,
+  neighbour_interactions_gradient_sorted(d_parts_send, d_parts_recv, pair_sort_entries, ci_index_base, cj_index_base, leaf_sort.ci_sort_start,
       leaf_sort.ci_first, ci_target_count, leaf_sort.cj_sort_start, leaf_sort.cj_sort_count, leaf_sort.dx_max,
       leaf_sort.rshift, true /*Source range comes from the low end of cj*/, ci_target_shift, cj_source_shift,
       b_id_local, tid, d_a, d_H);
 
   /* Repeat for the opposite interaction direction */
   /* Interact the reduced cj target range with the complete ci source cell */
-  neighbour_interactions_gradient_sorted(d_parts_send, d_parts_recv, d_sort_entries, leaf_sort.cj_sort_start,
+  neighbour_interactions_gradient_sorted(d_parts_send, d_parts_recv, pair_sort_entries, cj_index_base, ci_index_base, leaf_sort.cj_sort_start,
       0, cj_target_count, leaf_sort.ci_sort_start, leaf_sort.ci_sort_count, leaf_sort.dx_max, leaf_sort.rshift,
       false /*Source range comes from the high end of ci*/, cj_target_shift, ci_source_shift, b_id_local, tid, d_a, d_H);
   return;
@@ -2102,6 +2116,7 @@ __device__ __forceinline__ void neighbour_interactions_force(
     const struct gpu_part_send_f *__restrict__ d_parts_send,
     struct gpu_part_recv_f *__restrict__ d_parts_recv,
     const struct gpu_sort_entry *__restrict__ d_sort_entries,
+    const int i_index_base, const int j_index_base,
     const int i_sort_start, const int i_sort_first, const int i_sort_count,
     const int j_sort_start, const int j_sort_count, const bool reverse_sorted_pair,
     const float dx_max, const float rshift, const float max_reach,
@@ -2137,7 +2152,7 @@ __device__ __forceinline__ void neighbour_interactions_force(
   const int i_offset = b_id_local * GPU_THREAD_BLOCK_SIZE + tid;
   const bool i_in_range = use_sorted_targets ? i_offset < i_sort_count : i_start + i_offset < i_end;
   const int i_sort_position = i_sort_first + i_offset;
-  const int i_id = i_in_range ? (use_sorted_targets ? d_sort_entries[i_sort_start + i_sort_position].i : i_start + i_offset) : i_start;
+  const int i_id = i_in_range ? (use_sorted_targets ? gpu_cached_sort_particle_index(i_index_base, d_sort_entries[i_sort_start + i_sort_position].i) : i_start + i_offset) : i_start;
 
   /* Start with the full source range */
   int pruned_j_start = j_start;
@@ -2314,7 +2329,7 @@ __device__ __forceinline__ void neighbour_interactions_force(
 
     for (int t = tid; t < tileCount0; t += GPU_THREAD_BLOCK_SIZE) {
       const int source_position = base0 + t;
-      const int gj = use_sorted_targets ? d_sort_entries[j_sort_start + source_position].i : source_position;
+      const int gj = use_sorted_targets ? gpu_cached_sort_particle_index(j_index_base, d_sort_entries[j_sort_start + source_position].i) : source_position;
       __pipeline_memcpy_async(&s_x_y[0 * GPU_THREAD_BLOCK_SIZE + t],
                               &d_parts_send[gj].p_data.x_y, sizeof(double2));
       __pipeline_memcpy_async(&s_z_h[0 * GPU_THREAD_BLOCK_SIZE + t],
@@ -2361,7 +2376,7 @@ __device__ __forceinline__ void neighbour_interactions_force(
 
       for (int t = tid; t < nextCnt; t += GPU_THREAD_BLOCK_SIZE) {
         const int source_position = nextBase + t;
-        const int gj = use_sorted_targets ? d_sort_entries[j_sort_start + source_position].i : source_position;
+        const int gj = use_sorted_targets ? gpu_cached_sort_particle_index(j_index_base, d_sort_entries[j_sort_start + source_position].i) : source_position;
         __pipeline_memcpy_async(&s_x_y[nextBuf * GPU_THREAD_BLOCK_SIZE + t],
                                 &d_parts_send[gj].p_data.x_y, sizeof(double2));
         __pipeline_memcpy_async(&s_z_h[nextBuf * GPU_THREAD_BLOCK_SIZE + t],
@@ -2901,9 +2916,6 @@ __global__ void cuda_kernel_force(
     const struct gpu_sort_entry *__restrict__ d_cached_sort_entries,
     const struct gpu_cached_leaf_sort_metadata *__restrict__ d_cached_leaf_sort_metadata,
     const double3 space_dim, const int tester_param) {
-  /* The legacy sort buffer remains active until cached sorting is enabled */
-  (void)d_cached_sort_entries;
-  (void)d_cached_leaf_sort_metadata;
 
   /*TODO: Refactor this as it is repeated in all kernels*/
   /*FROM HERE*************************************************************/
@@ -3003,24 +3015,33 @@ __global__ void cuda_kernel_force(
    * and/or the neighbour_interaction functions so we only have one cuda_kernel function instead of 3*/
   /* Self interaction: Only 1 kernel call is required */
   if (ci_start == cj_start) {
-    neighbour_interactions_force(d_parts_send, d_parts_recv, d_sort_entries, 0, 0, 0, 0, 0, false, 0.f, 0.f, 0.f, false, ci_start,
+    neighbour_interactions_force(d_parts_send, d_parts_recv, d_sort_entries, 0, 0, 0, 0, 0, 0, 0, false, 0.f, 0.f, 0.f, false, ci_start,
         ci_particle_end, cj_start, cj_particle_end, ci_target_shift, cj_source_shift, b_id_local, tid, d_a, d_H);
     return;
   }
 
   /* Get the directional sort metadata for this leaf computation */
-  const struct gpu_leaf_sort_metadata leaf_sort = d_leaf_sort_metadata[leafid];
+  struct gpu_leaf_sort_metadata leaf_sort = d_leaf_sort_metadata[leafid];
+  const struct gpu_cached_leaf_sort_metadata *cached = &d_cached_leaf_sort_metadata[leafid];
+  const int use_cached = gpu_cached_leaf_sort_available(d_cached_sort_entries, cached);
+  const struct gpu_sort_entry *pair_sort_entries = use_cached ? d_cached_sort_entries : d_sort_entries;
+  if (use_cached) {
+    leaf_sort.ci_sort_start = cached->ci_sort_start;
+    leaf_sort.cj_sort_start = cached->cj_sort_start;
+  }
+  const int ci_index_base = use_cached ? cached->ci_packed_start : 0;
+  const int cj_index_base = use_cached ? cached->cj_packed_start : 0;
 
   /* Get the reduced target ranges for both interaction directions */
   const int ci_target_count = leaf_sort.ci_sort_count - leaf_sort.ci_first;
   const int cj_target_count = leaf_sort.cj_last + 1;
 
   /* Use sorted target particles for pair interactions */
-  neighbour_interactions_force(d_parts_send, d_parts_recv, d_sort_entries, leaf_sort.ci_sort_start, leaf_sort.ci_first,
+  neighbour_interactions_force(d_parts_send, d_parts_recv, pair_sort_entries, ci_index_base, cj_index_base, leaf_sort.ci_sort_start, leaf_sort.ci_first,
       ci_target_count, leaf_sort.cj_sort_start, leaf_sort.cj_sort_count, false, leaf_sort.dx_max, leaf_sort.rshift, leaf_sort.max_reach,
       true, ci_start, ci_particle_end, cj_start, cj_particle_end, ci_target_shift, cj_source_shift, b_id_local, tid, d_a, d_H);
 
-  neighbour_interactions_force(d_parts_send, d_parts_recv, d_sort_entries, leaf_sort.cj_sort_start, 0, cj_target_count,
+  neighbour_interactions_force(d_parts_send, d_parts_recv, pair_sort_entries, cj_index_base, ci_index_base, leaf_sort.cj_sort_start, 0, cj_target_count,
       leaf_sort.ci_sort_start, leaf_sort.ci_sort_count, true, leaf_sort.dx_max, leaf_sort.rshift, leaf_sort.max_reach,
       true, cj_start, cj_particle_end, ci_start, ci_particle_end, cj_target_shift, ci_source_shift, b_id_local, tid, d_a, d_H);
 

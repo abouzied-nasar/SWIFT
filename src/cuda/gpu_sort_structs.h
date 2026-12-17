@@ -40,6 +40,19 @@ struct gpu_cached_leaf_sort_metadata {
   int cj_packed_start;
 };
 
+/**
+ * @brief Check whether both sides of a leaf can use the persistent pool
+ * @param entries Persistent device pool, or null when unavailable
+ * @param cached Cached offsets and packed bases for this leaf
+ * @return Nonzero if the leaf has two usable cached sorts
+ */
+#ifdef __CUDACC__
+__host__ __device__
+#endif
+static inline int gpu_cached_leaf_sort_available(const struct gpu_sort_entry *entries, const struct gpu_cached_leaf_sort_metadata *cached) {
+  return entries != 0 && cached->ci_sort_start >= 0 && cached->cj_sort_start >= 0 && cached->ci_packed_start >= 0 && cached->cj_packed_start >= 0;
+}
+
 /* Candidate density target ranges for one pair leaf */
 struct gpu_sorted_pair_range {
   /* First candidate position in ci's sorted list */

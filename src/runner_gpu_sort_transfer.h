@@ -9,6 +9,8 @@
 #include "cuda/gpu_sort_structs.h"
 #include "runner_gpu_sort_pack.h"
 
+#include <stddef.h>
+
 /**
  * @brief Copy a complete runner-private CPU sorting batch into the shared GPU pool
  *
@@ -25,7 +27,7 @@
  */
 static inline int runner_gpu_sort_transfer_batch(const struct gpu_sort_pack_batch *b) {
   if (!b || !b->count || !b->nr_entries || !b->data || !b->entries) return -1;
-  if (sizeof(struct sort_entry) != sizeof(struct gpu_sort_entry)) return -1;
+  if (sizeof(struct sort_entry) != sizeof(struct gpu_sort_entry) || offsetof(struct sort_entry, d) != offsetof(struct gpu_sort_entry, d) || offsetof(struct sort_entry, i) != offsetof(struct gpu_sort_entry, i)) return -1;
   if (b->count > SIZE_MAX / sizeof(struct sort_entry) || b->nr_entries > SIZE_MAX / sizeof(struct gpu_sort_cache_record)) return -1;
 
   /* Validate the entire batch before consuming shared GPU capacity */
