@@ -2050,6 +2050,9 @@ void scheduler_reweight(struct scheduler *s, int verbose) {
     const float bcount_j = (t->cj != NULL) ? t->cj->black_holes.count : 0.f;
 
     switch (t->type) {
+      case task_type_sort_offload:
+        cost = 0.f;
+        break;
       case task_type_sort:
       case task_type_rt_sort:
         cost = wscale * intrinsics_popcount(t->flags) * count_i *
@@ -2510,6 +2513,7 @@ void scheduler_enqueue(struct scheduler *s, struct task *t) {
         }
         break;
       case task_type_sort:
+      case task_type_sort_offload:
       case task_type_ghost:
       case task_type_drift_part:
         qid = t->ci->hydro.super->owner;

@@ -584,6 +584,9 @@ void *runner_main_cuda(void *data) {
                   taskID_names[t->type], subtaskID_names[t->subtype]);
           break;
 
+        case task_type_sort_offload:
+          /* P17.1 only establishes dependencies, offloading follows later */
+          break;
         case task_type_sort:
           /* Cleanup only if any of the indices went stale. */
           runner_do_hydro_sort(

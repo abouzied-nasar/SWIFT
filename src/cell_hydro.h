@@ -55,6 +55,9 @@ struct cell_hydro {
     /*! The task computing this cell's sorts. */
     struct task *sorts;
 
+    /* Task making CPU hydro sorts available to GPU density tasks */
+    struct task *sort_offload;
+
     /*! The drift task for parts */
     struct task *drift;
 

@@ -52,6 +52,7 @@
 const char *taskID_names[task_type_count] = {
     "none",
     "sort",
+    "sort_offload",
     "self",
     "pair",
     "init_grav",
@@ -227,6 +228,7 @@ __attribute__((always_inline)) INLINE static enum task_actions task_acts_on(
   switch (t->type) {
 
     case task_type_none:
+    case task_type_sort_offload:
       return task_action_none;
       break;
 
@@ -1753,6 +1755,7 @@ enum task_categories task_get_category(const struct task *t) {
       return task_category_drift;
 
     case task_type_sort:
+    case task_type_sort_offload:
     case task_type_stars_sort:
       return task_category_sort;
 

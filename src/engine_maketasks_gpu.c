@@ -1764,6 +1764,11 @@ void engine_make_hierarchical_tasks_hydro(struct engine *e, struct cell *c,
     c->hydro.sorts =
         scheduler_addtask(s, task_type_sort, task_subtype_none, 0, 0, c, NULL);
 
+    /* Add the sort-offload task */
+    c->hydro.sort_offload = scheduler_addtask(s, task_type_sort_offload, task_subtype_none, 0, 0, c, NULL);
+    /* Make the sort-offload task depend on the sort itself */
+    scheduler_addunlock(s, c->hydro.sorts, c->hydro.sort_offload);
+
     if (with_feedback) {
       c->stars.sorts = scheduler_addtask(s, task_type_stars_sort,
                                          task_subtype_none, 0, 0, c, NULL);
@@ -2666,7 +2671,7 @@ void engine_make_extra_hydroloop_tasks_mapper(void *map_data, int num_elements,
 
       /* Make all density tasks depend on the drift and sorts. */
       scheduler_addunlock(sched, ci->hydro.super->hydro.drift, t);
-      scheduler_addunlock(sched, ci->hydro.super->hydro.sorts, t);
+      scheduler_addunlock(sched, ci->hydro.super->hydro.sort_offload, t);
 
       /* Start by constructing the task for the second hydro loop */
       t_force = scheduler_addtask(sched, task_type_self, task_subtype_gpu_force,
@@ -2949,9 +2954,9 @@ void engine_make_extra_hydroloop_tasks_mapper(void *map_data, int num_elements,
       }
 
       /* Make all density tasks depend on the sorts */
-      scheduler_addunlock(sched, ci->hydro.super->hydro.sorts, t);
+      scheduler_addunlock(sched, ci->hydro.super->hydro.sort_offload, t);
       if (ci->hydro.super != cj->hydro.super) {
-        scheduler_addunlock(sched, cj->hydro.super->hydro.sorts, t);
+        scheduler_addunlock(sched, cj->hydro.super->hydro.sort_offload, t);
       }
 
       /* New task for the force */
