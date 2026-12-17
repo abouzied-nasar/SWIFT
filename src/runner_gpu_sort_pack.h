@@ -16,6 +16,8 @@ struct gpu_sort_pack_entry {
   size_t offset;
 };
 
+struct task;
+
 struct gpu_sort_pack_batch {
   struct sort_entry *data;
   size_t count;
@@ -24,6 +26,9 @@ struct gpu_sort_pack_batch {
   size_t nr_entries;
   size_t entries_capacity;
   size_t leaf_count;
+  struct task **tasks;
+  size_t nr_tasks;
+  size_t tasks_capacity;
 };
 
 /**
@@ -42,6 +47,7 @@ static inline void gpu_sort_pack_reset(struct gpu_sort_pack_batch *b) {
   b->count = 0;
   b->nr_entries = 0;
   b->leaf_count = 0;
+  b->nr_tasks = 0;
 }
 
 /**
@@ -52,6 +58,7 @@ static inline void gpu_sort_pack_reset(struct gpu_sort_pack_batch *b) {
 static inline void gpu_sort_pack_free(struct gpu_sort_pack_batch *b) {
   free(b->data);
   free(b->entries);
+  free(b->tasks);
   memset(b, 0, sizeof(*b));
 }
 
@@ -91,6 +98,28 @@ static inline int gpu_sort_pack_reserve(struct gpu_sort_pack_batch *b, size_t n,
  * @param c Root cell of the subtree to pack
  * @return 0 on success, -1 on allocation or inconsistent sort data
  */
+/**
+ * @brief Associate a complete sort-offload task with the current CPU batch
+ *
+ * The task remains unfinished until the entire batch has been uploaded
+ *
+ * @param b Runner-private sorting batch
+ * @param t Sort-offload task to complete after transfer
+ * @return 0 on success, -1 if task storage cannot be grown
+ */
+static inline int gpu_sort_pack_add_task(struct gpu_sort_pack_batch *b, struct task *t) {
+  if (b->nr_tasks == b->tasks_capacity) {
+    if (b->tasks_capacity > SIZE_MAX / (2 * sizeof(*b->tasks))) return -1;
+    size_t capacity = b->tasks_capacity ? 2 * b->tasks_capacity : 16;
+    struct task **tasks = realloc(b->tasks, capacity * sizeof(*tasks));
+    if (!tasks) return -1;
+    b->tasks = tasks;
+    b->tasks_capacity = capacity;
+  }
+  b->tasks[b->nr_tasks++] = t;
+  return 0;
+}
+
 static inline int gpu_sort_pack_cell(struct gpu_sort_pack_batch *b, const struct cell *c) {
   const uint16_t mask = c->hydro.sorted & c->hydro.sort_allocated & 0x1fff;
   const size_t count = (size_t)c->hydro.count + 1;

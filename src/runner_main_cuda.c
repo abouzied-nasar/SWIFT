@@ -166,6 +166,23 @@ extern "C" {
 #include "runner_doiact_undef.h"
 
 /**
+ * @brief Transfer a complete sorting batch and finish its sort-offload tasks
+ *
+ * All sort-offload tasks in this runner-private batch are completed only
+ * after the synchronous GPU transfer and metadata publication succeed
+ * The CPU fallback never places tasks in this batch
+ *
+ * @param sched SWIFT scheduler
+ * @param batch Runner-private CPU sorting batch and pending tasks
+ */
+static inline void runner_gpu_sort_finish_batch(struct scheduler *sched, struct gpu_sort_pack_batch *batch) {
+  if (!batch->nr_tasks) return;
+  if (batch->nr_entries && runner_gpu_sort_transfer_batch(batch)) error("Failed to upload complete CPU sorting batch");
+  for (size_t i = 0; i < batch->nr_tasks; i++) scheduler_done(sched, batch->tasks[i]);
+  gpu_sort_pack_reset(batch);
+}
+
+/**
  * @brief The #runner main thread routine.
  *
  * @param data A pointer to this thread's data.
@@ -283,6 +300,10 @@ void *runner_main_cuda(void *data) {
       int qid = r->qid;
       /* If there's no old task, try to get a new one. */
       if (t == NULL) {
+
+        /* P17.5 safety flush: never sleep in scheduler_gettask while holding
+         * unfinished sort-offload tasks. P17.6 will improve partial batching */
+        if (offload && sort_pack.nr_tasks) runner_gpu_sort_finish_batch(sched, &sort_pack);
 
         /* Get the task. */
         TIMER_TIC
@@ -612,10 +633,8 @@ void *runner_main_cuda(void *data) {
           if (offload) {
             /* Never split the sorting data of one super-cell between batches */
             if (gpu_sort_pack_cell(&sort_pack, ci)) error("Failed to pack CPU hydro sorting data");
-            if (sort_pack.leaf_count >= (size_t)gpu_pack_params.pack_size) {
-              if (sort_pack.nr_entries && runner_gpu_sort_transfer_batch(&sort_pack)) error("Failed to upload CPU sorting batch");
-              gpu_sort_pack_reset(&sort_pack);
-            }
+            if (gpu_sort_pack_add_task(&sort_pack, t)) error("Failed to retain sort-offload task");
+            if (sort_pack.leaf_count >= (size_t)gpu_pack_params.pack_size) runner_gpu_sort_finish_batch(sched, &sort_pack);
           }
           break;
         case task_type_sort:
@@ -923,16 +942,16 @@ void *runner_main_cuda(void *data) {
 #else
         t = scheduler_done(sched, t);
 #endif
+      } else if (t->type == task_type_sort_offload && offload) {
+        /* Completion is deferred until the whole sorting batch is resident */
+        t = NULL;
       } else {
         t = scheduler_done(sched, t);
       }
     } /* Loop while there are tasks */
 
     /* Flush the final incomplete batch before the next simulation step */
-    if (offload && sort_pack.nr_entries) {
-      if (runner_gpu_sort_transfer_batch(&sort_pack)) error("Failed to upload final CPU sorting batch");
-      gpu_sort_pack_reset(&sort_pack);
-    }
+    if (offload && sort_pack.nr_tasks) runner_gpu_sort_finish_batch(sched, &sort_pack);
 #ifdef CUDA_PROFILER
     if (step == 4) cudaProfilerStop();
 #endif
