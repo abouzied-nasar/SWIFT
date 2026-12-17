@@ -204,7 +204,7 @@ GPU_SOURCES =
 if HAVECUDA
 # list here files to be compiled without nvcc, but needed for execution with GPU
 GPU_CUDA_SOURCES = runner_main_cuda.c gpu_pack_metadata.c engine_maketasks_gpu.c
-GPU_CUDA_SOURCES += cuda/gpu_offload_data.c cuda/gpu_utils.c cuda/gpu_sort_cache.c
+GPU_CUDA_SOURCES += cuda/gpu_offload_data.c cuda/gpu_utils.c
 # TODO????
 GPU_SOURCES+=$(GPU_CUDA_SOURCES)
 endif
